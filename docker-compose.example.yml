@@ -1,0 +1,26 @@
+# Přidej tuhle službu do compose, kde běží Frigate (a Mosquitto).
+services:
+  frigate-radar:
+    build: ./frigate-radar          # nebo image: frigate-radar:latest
+    container_name: frigate-radar
+    restart: unless-stopped
+    environment:
+      TZ: Europe/Prague
+      MQTT_HOST: mosquitto          # název služby / IP brokeru
+      MQTT_PORT: "1883"
+      MQTT_USER: ""                 # pokud broker vyžaduje přihlášení
+      MQTT_PASSWORD: ""
+      MQTT_TOPIC_PREFIX: frigate
+      FRIGATE_URL: http://frigate:5000   # interní API port Frigate (bez autentizace)
+      WEB_USER: admin
+      WEB_PASSWORD: "zmen-me"       # prázdné = bez hesla
+      DETECT_THREADS: "1"           # CPU vlákna pro detekci osob
+    volumes:
+      - ./frigate-radar-data:/data
+    ports:
+      - "8085:8080"
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M

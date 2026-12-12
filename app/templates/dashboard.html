@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% from "_macros.html" import kpi, photo_card %}
+{% block content %}
+<h1>Přehled</h1>
+<div class="grid g4">
+  {{ kpi("Dnes", kpis.today, s) }}
+  {{ kpi("Tento týden", kpis.week, s) }}
+  {{ kpi("Tento měsíc", kpis.month, s) }}
+  {{ kpi("Celkem", kpis.all, s) }}
+</div>
+
+<div class="grid g2">
+  <div class="card"><h2>Posledních 30 dní</h2><div style="height:280px"><canvas id="daily"></canvas></div></div>
+  <div class="card"><h2>Dnes po hodinách</h2><div style="height:280px"><canvas id="hourly"></canvas></div></div>
+</div>
+
+<div class="card">
+  <div class="toolbar"><h2 style="margin:0">Poslední průjezdy</h2><span class="spacer"></span><a href="/passes">Všechny →</a></div>
+  {% if latest %}<div class="photos">{% for p in latest %}{{ photo_card(p, s) }}{% endfor %}</div>
+  {% else %}<div class="empty">Zatím žádné průjezdy. Jakmile Frigate pošle první auto v zóně „{{ s.zone }}“, objeví se tady.</div>{% endif %}
+</div>
+
+{% if fastest %}
+<div class="card">
+  <h2>Nejrychlejší tento týden</h2>
+  <div class="photos">{% for p in fastest %}{{ photo_card(p, s) }}{% endfor %}</div>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+const daily = {{ daily|tojson }}, hourly = {{ hourly|tojson }}, limit = {{ s.speed_limit|tojson }};
+function combo(id, rows) {
+  new Chart(document.getElementById(id), {
+    data: {
+      labels: rows.map(r => r.label),
+      datasets: [
+        { type: 'bar', label: 'Počet aut', data: rows.map(r => r.count), backgroundColor: C.blue + 'aa', yAxisID: 'y' },
+        { type: 'line', label: 'Průměr km/h', data: rows.map(r => r.avg), borderColor: C.orange, backgroundColor: C.orange, yAxisID: 'y1', tension: .3, spanGaps: true },
+        { type: 'line', label: '85. percentil', data: rows.map(r => r.p85), borderColor: C.red, backgroundColor: C.red, borderDash: [5, 4], yAxisID: 'y1', tension: .3, spanGaps: true },
+      ]
+    },
+    options: { scales: { y: { beginAtZero: true, title: { display: true, text: 'aut' } },
+                         y1: { position: 'right', beginAtZero: true, grid: { display: false }, title: { display: true, text: 'km/h' } } } }
+  });
+}
+combo('daily', daily);
+combo('hourly', hourly);
+</script>
+{% endblock %}

@@ -1,0 +1,5 @@
+data/
+tools/testimg/
+**/__pycache__
+work/
+.env

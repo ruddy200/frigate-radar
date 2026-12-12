@@ -1,0 +1,30 @@
+# Samostatný compose jen pro frigate-radar (nezasahuje do Frigate, HA ani cloudflared).
+# Spouštění:  cd /opt/frigate-radar && docker compose up -d --build
+services:
+  frigate-radar:
+    build: .
+    image: frigate-radar:latest
+    container_name: frigate-radar
+    restart: unless-stopped
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # = hostitelský server
+    environment:
+      TZ: Europe/Prague
+      MQTT_HOST: host.docker.internal         # = 172.17.0.1, stejně jako ve Frigate configu
+      MQTT_PORT: "1883"
+      MQTT_USER: ${MQTT_USER:-}               # z .env
+      MQTT_PASSWORD: ${MQTT_PASSWORD:-}
+      MQTT_TOPIC_PREFIX: frigate
+      FRIGATE_URL: http://host.docker.internal:5000   # Frigate musí mít namapovaný port 5000
+      WEB_USER: admin
+      WEB_PASSWORD: ${WEB_PASSWORD:-}
+      DETECT_THREADS: "1"
+    volumes:
+      - ./data:/data
+    ports:
+      - "8085:8080"
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M

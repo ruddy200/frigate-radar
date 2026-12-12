@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% from "_macros.html" import filters, photo_card %}
+{% block title %}Průjezdy{% endblock %}
+{% block content %}
+<h1>Průjezdy</h1>
+{% set sort_html %}
+<label>Řazení
+  <select name="sort">
+    <option value="new" {{ 'selected' if sort == 'new' }}>nejnovější</option>
+    <option value="old" {{ 'selected' if sort == 'old' }}>nejstarší</option>
+    <option value="fast" {{ 'selected' if sort == 'fast' }}>nejrychlejší</option>
+    <option value="slow" {{ 'selected' if sort == 'slow' }}>nejpomalejší</option>
+  </select></label>
+{% endset %}
+{{ filters(f, labels, s, sort_html) }}
+
+<div class="toolbar">
+  <span><b>{{ total }}</b> průjezdů · průměr <b>{{ summary.avg|n }}</b> km/h · max <b>{{ summary.max|n }}</b> km/h · nad limitem <b>{{ summary.over }}</b> ({{ summary.over_pct|n }} %)</span>
+  <span class="spacer"></span>
+  <a class="btn secondary" href="/export.csv?{{ qs }}">⬇ CSV</a>
+  <a class="btn secondary" href="/stats?{{ qs }}">Statistiky z výběru →</a>
+</div>
+
+{% if items %}
+<div class="photos">{% for p in items %}{{ photo_card(p, s) }}{% endfor %}</div>
+<div class="pager">
+  {% if page > 1 %}<a class="btn secondary" href="?{{ qs }}&page={{ page - 1 }}">← Předchozí</a>{% endif %}
+  <span class="muted">strana {{ page }} / {{ pages }}</span>
+  {% if page < pages %}<a class="btn secondary" href="?{{ qs }}&page={{ page + 1 }}">Další →</a>{% endif %}
+</div>
+{% else %}
+<div class="card empty">Pro zvolený filtr nejsou žádné průjezdy.</div>
+{% endif %}
+{% endblock %}

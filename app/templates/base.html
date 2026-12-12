@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}Frigate Radar{% endblock %}</title>
+<link rel="stylesheet" href="/static/style.css">
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <a class="brand" href="/">📡 Frigate Radar</a>
+    {% set path = request.url.path %}
+    <nav>
+      <a href="/" class="{{ 'active' if path == '/' }}">Přehled</a>
+      <a href="/passes" class="{{ 'active' if path.startswith('/passes') }}">Průjezdy</a>
+      <a href="/stats" class="{{ 'active' if path.startswith('/stats') }}">Statistiky</a>
+      <a href="/settings" class="{{ 'active' if path.startswith('/settings') }}">Nastavení</a>
+    </nav>
+    <span class="status">
+      {% if mqtt_disabled %}<span class="dot"></span>MQTT vypnuto
+      {% else %}<span class="dot {{ 'ok' if mqtt_ok }}"></span>{{ 'MQTT připojeno' if mqtt_ok else 'MQTT odpojeno' }}{% endif %}
+      · limit {{ s.speed_limit }} km/h
+    </span>
+  </div>
+</header>
+<main class="wrap">
+{% block content %}{% endblock %}
+</main>
+<script>
+  if (window.Chart) {
+    const dark = matchMedia('(prefers-color-scheme: dark)').matches;
+    Chart.defaults.color = dark ? '#9aa3af' : '#6b7280';
+    Chart.defaults.borderColor = dark ? '#2a313b' : '#e3e6eb';
+    Chart.defaults.font.family = 'system-ui, sans-serif';
+    Chart.defaults.maintainAspectRatio = false;
+  }
+  const C = { blue: '#3b82f6', red: '#ef4444', orange: '#f59e0b', green: '#22c55e', gray: '#94a3b8' };
+</script>
+{% block scripts %}{% endblock %}
+</body>
+</html>

@@ -1,0 +1,223 @@
+"""Poslouchá Frigate přes MQTT a ukládá průjezdy + snapshoty."""
+import json
+import logging
+import math
+import os
+import threading
+import time
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+import io
+
+import httpx
+import paho.mqtt.client as mqtt
+from PIL import Image
+
+from . import anonymize, db
+
+log = logging.getLogger("ingest")
+
+MQTT_HOST = os.environ.get("MQTT_HOST", "mosquitto")
+MQTT_PORT = int(os.environ.get("MQTT_PORT", "1883"))
+MQTT_USER = os.environ.get("MQTT_USER") or None
+MQTT_PASSWORD = os.environ.get("MQTT_PASSWORD") or None
+MQTT_TOPIC_PREFIX = os.environ.get("MQTT_TOPIC_PREFIX", "frigate")
+FRIGATE_URL = os.environ.get("FRIGATE_URL", "http://frigate:5000").rstrip("/")
+TZ = ZoneInfo(os.environ.get("TZ", "Europe/Prague"))
+
+
+def local_str(ts: float) -> str:
+    return datetime.fromtimestamp(ts, TZ).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def detect_direction(obj: dict):
+    """Směr jízdy: z path_data (první a poslední bod), jinak z velocity_angle."""
+    path = obj.get("path_data") or []
+    try:
+        if len(path) >= 2:
+            x0, x1 = path[0][0][0], path[-1][0][0]
+            if abs(x1 - x0) > 0.02:
+                return "L2R" if x1 > x0 else "R2L"
+    except (TypeError, IndexError):
+        pass
+    angle = obj.get("velocity_angle")
+    if angle is not None:
+        try:
+            return "L2R" if math.cos(math.radians(float(angle))) >= 0 else "R2L"
+        except (TypeError, ValueError):
+            pass
+    return None
+
+
+class Ingestor:
+    def __init__(self):
+        self.max_seen: dict[str, tuple[float, float]] = {}   # event_id -> (max rychlost, čas)
+        self.lock = threading.Lock()
+        self.connected = False
+        self.last_message = None
+        self.http = httpx.Client(timeout=15)
+
+    # ---------- MQTT ----------
+    def start(self):
+        client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="frigate-radar")
+        if MQTT_USER:
+            client.username_pw_set(MQTT_USER, MQTT_PASSWORD)
+        client.on_connect = self._on_connect
+        client.on_disconnect = self._on_disconnect
+        client.on_message = self._on_message
+        client.reconnect_delay_set(min_delay=2, max_delay=60)
+
+        def run():
+            while True:
+                try:
+                    client.connect(MQTT_HOST, MQTT_PORT, keepalive=60)
+                    client.loop_forever(retry_first_connection=True)
+                except Exception as e:  # noqa: BLE001
+                    log.warning("MQTT: %s, zkusím znovu za 10 s", e)
+                    time.sleep(10)
+
+        threading.Thread(target=run, daemon=True, name="mqtt").start()
+
+    def _on_connect(self, client, userdata, flags, reason_code, properties):
+        log.info("MQTT připojeno (%s), odebírám %s/events", reason_code, MQTT_TOPIC_PREFIX)
+        self.connected = True
+        client.subscribe(f"{MQTT_TOPIC_PREFIX}/events")
+
+    def _on_disconnect(self, client, userdata, flags, reason_code, properties):
+        self.connected = False
+        log.warning("MQTT odpojeno (%s)", reason_code)
+
+    def _on_message(self, client, userdata, msg):
+        try:
+            self.handle(json.loads(msg.payload))
+        except Exception:  # noqa: BLE001
+            log.exception("Chyba při zpracování zprávy")
+
+    # ---------- logika ----------
+    def handle(self, payload: dict):
+        self.last_message = time.time()
+        typ = payload.get("type")
+        obj = payload.get("after") or {}
+        eid = obj.get("id")
+        if not eid:
+            return
+        s = db.get_settings()
+        labels = {x.strip() for x in s["labels"].split(",") if x.strip()}
+        if s["camera"] and obj.get("camera") != s["camera"]:
+            return
+        if labels and obj.get("label") not in labels:
+            return
+
+        now = time.time()
+        cur = obj.get("current_estimated_speed") or 0
+        with self.lock:
+            if cur:
+                prev = self.max_seen.get(eid, (0, now))[0]
+                self.max_seen[eid] = (max(prev, float(cur)), now)
+            if typ != "end":
+                self._prune(now)
+                return
+            seen_max = self.max_seen.pop(eid, (None, 0))[0]
+
+        zones = obj.get("entered_zones") or []
+        if s["zone"] and s["zone"] not in zones:
+            return
+        if obj.get("false_positive"):
+            return
+
+        avg = obj.get("average_estimated_speed") or None
+        vmax = obj.get("max_estimated_speed") or seen_max or None
+        ts = float(obj.get("start_time") or now)
+
+        excluded, note = 0, None
+        if avg is not None:
+            cal = avg * float(s["calibration"])
+            if cal < float(s["min_speed"]) or cal > float(s["max_speed"]):
+                excluded, note = 1, "automaticky: rychlost mimo povolený rozsah"
+
+        c = db.conn()
+        cur_ = c.execute(
+            "INSERT OR IGNORE INTO passes(event_id, camera, label, ts, ts_local, speed_avg, speed_max, "
+            "direction, score, excluded, note) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+            (eid, obj.get("camera"), obj.get("label"), ts, local_str(ts), avg, vmax,
+             detect_direction(obj), obj.get("top_score") or obj.get("score"), excluded, note),
+        )
+        c.commit()
+        if cur_.rowcount:
+            log.info("Průjezd %s %s %.1f km/h", eid, obj.get("label"), avg or 0)
+            threading.Thread(target=self.fetch_snapshot, args=(eid, ts, s["snapshot_crop"]),
+                             daemon=True).start()
+
+    def _prune(self, now: float):
+        stale = [k for k, (_, t) in self.max_seen.items() if now - t > 3600]
+        for k in stale:
+            del self.max_seen[k]
+
+    def fetch_snapshot(self, eid: str, ts: float, crop: bool):
+        day = datetime.fromtimestamp(ts, TZ).strftime("%Y/%m/%d")
+        rel = f"{day}/{eid}.jpg"
+        path = os.path.join(db.SNAP_DIR, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        # Čistá kopie (bez rámečku a časového razítka, i když je má Frigate zapnuté),
+        # záloha = běžný snapshot.jpg. Pořadí se liší podle verze Frigate.
+        base = f"{FRIGATE_URL}/api/events/{eid}"
+        snap = (f"{base}/snapshot.jpg", {"bbox": 0, "timestamp": 0, "crop": int(bool(crop)), "quality": 90})
+        sources = [snap] if crop else [(f"{base}/snapshot-clean.webp", {}), (f"{base}/snapshot-clean.png", {}), snap]
+        for attempt in range(6):
+            try:
+                data = None
+                for url, params in sources:
+                    r = self.http.get(url, params=params)
+                    if r.status_code == 200 and r.content:
+                        data = r.content
+                        break
+                    log.debug("snapshot %s: %s HTTP %s", eid, url.rsplit("/", 1)[-1], r.status_code)
+                if data:
+                    if not data.startswith(b"\xff\xd8"):   # webp/png -> jpeg
+                        img = Image.open(io.BytesIO(data)).convert("RGB")
+                        buf = io.BytesIO()
+                        img.save(buf, "JPEG", quality=90)
+                        data = buf.getvalue()
+                    with open(path, "wb") as f:
+                        f.write(data)
+                    c = db.conn()
+                    c.execute("UPDATE passes SET photo = ? WHERE event_id = ?", (rel, eid))
+                    c.commit()
+                    row = c.execute("SELECT id FROM passes WHERE event_id = ?", (eid,)).fetchone()
+                    if row:
+                        anonymize.enqueue(row["id"])
+                    return
+            except httpx.HTTPError as e:
+                log.debug("snapshot %s: %s", eid, e)
+            time.sleep(2 + attempt * 2)
+        log.warning("Snapshot pro %s se nepodařilo stáhnout", eid)
+
+
+def cleanup_loop():
+    """Jednou za hodinu smaže fotky starší než nastavená retence (záznamy v DB zůstávají)."""
+    while True:
+        try:
+            days = int(db.get_settings()["photo_retention_days"] or 0)
+            if days > 0:
+                limit = time.time() - days * 86400
+                c = db.conn()
+                rows = c.execute(
+                    "SELECT id, photo FROM passes WHERE photo IS NOT NULL AND ts < ?", (limit,)
+                ).fetchall()
+                for r in rows:
+                    for p in (os.path.join(db.SNAP_DIR, r["photo"]),
+                              os.path.join(db.SNAP_DIR, anonymize.gdpr_rel(r["photo"])),
+                              os.path.join(db.CACHE_DIR, f"{r['id']}.jpg"),
+                              os.path.join(db.THUMB_DIR, f"{r['id']}.jpg")):
+                        try:
+                            os.remove(p)
+                        except OSError:
+                            pass
+                    c.execute("UPDATE passes SET photo = NULL, photo_gdpr = NULL WHERE id = ?", (r["id"],))
+                c.commit()
+                if rows:
+                    log.info("Retence: smazáno %d fotek", len(rows))
+        except Exception:  # noqa: BLE001
+            log.exception("cleanup")
+        time.sleep(3600)

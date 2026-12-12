@@ -1,0 +1,49 @@
+{% macro kpi(title, a, s) %}
+<div class="card kpi">
+  <div class="title">{{ title }}</div>
+  <div class="big">{{ a.count }} <small>aut</small></div>
+  <dl>
+    <dt>Průměr</dt><dd>{{ a.avg|n }} km/h</dd>
+    <dt>85. percentil</dt><dd>{{ a.p85|n }} km/h</dd>
+    <dt>Nejvyšší</dt><dd>{{ a.max|n }} km/h</dd>
+    <dt>Nejnižší</dt><dd>{{ a.min|n }} km/h</dd>
+    <dt>Nad limitem</dt><dd>{{ a.over }} ({{ a.over_pct|n }} %)</dd>
+  </dl>
+</div>
+{% endmacro %}
+
+{% macro photo_card(p, s) %}
+<a class="ph {{ 'excl' if p.excluded }}" href="/passes/{{ p.id }}">
+  <div class="img" {% if p.photo %}style="background-image:url('/thumb/{{ p.id }}.jpg')"{% endif %}>
+    {% if p.excluded %}<span class="badge ex">vyřazeno</span>
+    {% elif p.over %}<span class="badge over">nad limitem</span>{% endif %}
+  </div>
+  <div class="meta">
+    <span class="sp {{ 'over-t' if p.over }}">{{ p.speed|n }} km/h</span>
+    <span class="muted">{{ p.ts_local[5:16]|replace('-', '.') }} · {{ p.direction_label }}</span>
+  </div>
+</a>
+{% endmacro %}
+
+{% macro filters(f, labels, s, extra='') %}
+<form class="filters card" method="get">
+  <label>Od <input type="date" name="date_from" value="{{ f.date_from }}"></label>
+  <label>Do <input type="date" name="date_to" value="{{ f.date_to }}"></label>
+  <label>Typ
+    <select name="label"><option value="">vše</option>
+      {% for l in labels %}<option value="{{ l }}" {{ 'selected' if f.label == l }}>{{ l }}</option>{% endfor %}
+    </select></label>
+  <label>Směr
+    <select name="direction"><option value="">oba</option>
+      <option value="L2R" {{ 'selected' if f.direction == 'L2R' }}>{{ s.dir_l2r }}</option>
+      <option value="R2L" {{ 'selected' if f.direction == 'R2L' }}>{{ s.dir_r2l }}</option>
+    </select></label>
+  <label>Rychlost od <input type="number" name="min_speed" value="{{ f.min_speed }}" min="0"></label>
+  <label>do <input type="number" name="max_speed" value="{{ f.max_speed }}" min="0"></label>
+  <label class="chk"><input type="checkbox" name="over_limit" value="1" {{ 'checked' if f.over_limit }}> jen nad limitem</label>
+  <label class="chk"><input type="checkbox" name="include_excluded" value="1" {{ 'checked' if f.include_excluded }}> i vyřazené</label>
+  {{ extra|safe }}
+  <button type="submit">Filtrovat</button>
+  <a class="btn secondary" href="?">Zrušit</a>
+</form>
+{% endmacro %}

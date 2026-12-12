@@ -1,0 +1,111 @@
+{% extends "base.html" %}
+{% block title %}Nastavení{% endblock %}
+{% macro row(label, hint='') %}
+<div class="row"><span>{{ label }}</span><span>{{ caller() }}</span>{% if hint %}<span class="hint">{{ hint }}</span>{% endif %}</div>
+{% endmacro %}
+{% macro chk(name, label) %}
+<label class="chk" style="display:flex"><input type="checkbox" name="{{ name }}" {{ 'checked' if s[name] }}> {{ label }}</label>
+{% endmacro %}
+{% set pos_names = {'top-left': 'vlevo nahoře', 'top-right': 'vpravo nahoře', 'bottom-left': 'vlevo dole', 'bottom-right': 'vpravo dole'} %}
+{% set anon_names = {'black': 'černý obdélník', 'pixelate': 'kostičky (mozaika)', 'blur': 'rozmazání'} %}
+
+{% block content %}
+<h1>Nastavení</h1>
+{% if saved %}<div class="notice">Uloženo.{% if reprocess >= 0 %} GDPR verze se přepočítávají ({{ reprocess }} fotek) na pozadí.{% endif %}</div>{% endif %}
+
+<div class="grid g2" style="grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); align-items: start">
+<form class="settings card" method="post" action="/settings" id="sf">
+  <input type="hidden" name="_form" value="1">
+
+  <fieldset>
+    <legend>Měření</legend>
+    {% call row('Rychlostní limit (km/h)') %}<input type="number" name="speed_limit" value="{{ s.speed_limit }}" min="5" max="200">{% endcall %}
+    {% call row('Kalibrační koeficient', 'Násobí rychlost z Frigate. Zjistíš kontrolní jízdou: skutečná rychlost ÷ naměřená. Platí zpětně pro všechna data.') %}<input type="number" step="0.01" name="calibration" value="{{ s.calibration }}" min="0.1" max="5">{% endcall %}
+    {% call row('Platný rozsah (km/h)', 'Měření mimo rozsah se automaticky vyřadí (chodec, cyklista, chyba trackeru).') %}<input type="number" name="min_speed" value="{{ s.min_speed }}"> – <input type="number" name="max_speed" value="{{ s.max_speed }}">{% endcall %}
+    {% call row('Název směru →') %}<input name="dir_l2r" value="{{ s.dir_l2r }}">{% endcall %}
+    {% call row('Název směru ←') %}<input name="dir_r2l" value="{{ s.dir_r2l }}">{% endcall %}
+  </fieldset>
+
+  <fieldset>
+    <legend>Zdroj (Frigate)</legend>
+    {% call row('Kamera', 'Prázdné = všechny kamery.') %}<input name="camera" value="{{ s.camera }}" placeholder="např. zahrada">{% endcall %}
+    {% call row('Zóna s měřením rychlosti') %}<input name="zone" value="{{ s.zone }}">{% endcall %}
+    {% call row('Typy objektů', 'Oddělené čárkou (Frigate labely).') %}<input name="labels" value="{{ s.labels }}" style="width:100%">{% endcall %}
+    {% call row('Fotky') %}{{ chk('snapshot_crop', 'stahovat jen výřez auta (crop)') }}{% endcall %}
+    {% call row('Mazat fotky po (dnech)', '0 = nemazat. Záznamy a statistiky zůstávají.') %}<input type="number" name="photo_retention_days" value="{{ s.photo_retention_days }}" min="0">{% endcall %}
+    <p class="muted" style="font-size:13px;margin:4px 0 0">Připojení: MQTT <code>{{ env.MQTT_HOST }}</code>, Frigate <code>{{ env.FRIGATE_URL }}</code>, TZ <code>{{ env.TZ }}</code> (mění se v docker-compose).</p>
+  </fieldset>
+
+  <fieldset id="gdpr">
+    <legend>GDPR – anonymizace osob</legend>
+    {% if not model_ok %}<p class="over-t">Model pro detekci osob nebyl nalezen – anonymizace nefunguje.</p>{% endif %}
+    {% call row('') %}{{ chk('anon_enabled', 'zakrývat osoby na fotkách') }}{% endcall %}
+    {% call row('Způsob') %}<select name="anon_mode">{% for m in anon_modes %}<option value="{{ m }}" {{ 'selected' if s.anon_mode == m }}>{{ anon_names[m] }}</option>{% endfor %}</select>{% endcall %}
+    {% call row('Citlivost detekce', 'Nižší = zakryje víc (i falešné nálezy). 0,25–0,4 je rozumné.') %}<input type="number" step="0.05" name="anon_threshold" value="{{ s.anon_threshold }}" min="0.05" max="0.95">{% endcall %}
+    {% call row('Okraj okolo osoby (%)') %}<input type="number" name="anon_padding" value="{{ s.anon_padding }}" min="0" max="100">{% endcall %}
+    {% call row('Velikost kostičky (px)') %}<input type="number" name="anon_block" value="{{ s.anon_block }}" min="4" max="64">{% endcall %}
+    {% call row('', 'Doporučeno nechat zapnuté – do exportu pro město jdou jen GDPR verze.') %}{{ chk('overlay_on_gdpr', 'overlay kreslit do GDPR verze') }}{% endcall %}
+    <p class="muted" style="font-size:13px;margin:4px 0 0">Ve frontě: {{ queue }} fotek. Při změně nastavení anonymizace se všechny GDPR verze přepočítají.</p>
+  </fieldset>
+
+  <fieldset id="overlay">
+    <legend>Overlay ve fotce</legend>
+    {% call row('') %}{{ chk('ov_enabled', 'vkládat overlay') }}{% endcall %}
+    {% call row('Zobrazit') %}
+      {{ chk('ov_speed', 'rychlost') }} {{ chk('ov_time', 'datum a čas') }} {{ chk('ov_location', 'místo') }}
+      {{ chk('ov_direction', 'směr') }} {{ chk('ov_sign', 'značku limitu') }} {{ chk('ov_highlight', 'rychlost nad limitem červeně') }}
+    {% endcall %}
+    {% call row('Text místa') %}<input name="location_text" value="{{ s.location_text }}" placeholder="např. Lesní ul., Horní Lhota" style="width:100%">{% endcall %}
+    {% call row('Pozice textu') %}<select name="ov_text_pos">{% for p in positions %}<option value="{{ p }}" {{ 'selected' if s.ov_text_pos == p }}>{{ pos_names[p] }}</option>{% endfor %}</select>{% endcall %}
+    {% call row('Pozice značky') %}<select name="ov_sign_pos">{% for p in positions %}<option value="{{ p }}" {{ 'selected' if s.ov_sign_pos == p }}>{{ pos_names[p] }}</option>{% endfor %}</select>{% endcall %}
+    {% call row('Velikost (%)') %}<input type="range" name="ov_scale" min="40" max="250" step="5" value="{{ s.ov_scale }}" style="width:100%">{% endcall %}
+    {% call row('Průhlednost pozadí (%)') %}<input type="range" name="ov_bg_opacity" min="0" max="100" step="5" value="{{ s.ov_bg_opacity }}" style="width:100%">{% endcall %}
+    {% call row('Vlastní obrázek značky') %}{{ chk('sign_custom', 'použít nahraný obrázek místo vygenerované značky') }}{% endcall %}
+  </fieldset>
+
+  <button type="submit">Uložit nastavení</button>
+</form>
+
+<div style="position:sticky; top:72px">
+  <div class="card preview">
+    <h2>Náhled overlaye</h2>
+    <img id="prev" src="/preview.jpg" alt="Náhled">
+    <p class="muted" style="font-size:13px">Náhled se mění hned, uloží se až tlačítkem. Použije se poslední průjezd (GDPR verze).</p>
+  </div>
+  <div class="card">
+    <h2>Značka</h2>
+    <div class="toolbar">
+      <img class="sign-prev" src="/sign.png?{{ range(99999)|random }}" alt="Značka">
+      <div>
+        <form method="post" action="/settings/sign" enctype="multipart/form-data" class="toolbar" style="margin:0">
+          <input type="file" name="file" accept="image/*" required>
+          <button type="submit">Nahrát</button>
+        </form>
+        {% if has_custom %}
+        <form method="post" action="/settings/sign/delete"><button class="secondary" type="submit">Smazat vlastní obrázek</button></form>
+        {% endif %}
+        <p class="muted" style="font-size:13px">PNG s průhledností. Bez vlastního obrázku se vygeneruje značka podle limitu.</p>
+      </div>
+    </div>
+  </div>
+  <div class="card">
+    <h2>GDPR verze</h2>
+    <form method="post" action="/settings/reprocess"><button class="secondary" type="submit">Přepočítat anonymizaci všech fotek</button></form>
+  </div>
+</div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const form = document.getElementById('sf'), img = document.getElementById('prev');
+let t;
+form.addEventListener('input', () => {
+  clearTimeout(t);
+  t = setTimeout(() => {
+    const q = new URLSearchParams(new FormData(form));
+    img.src = '/preview.jpg?' + q.toString();
+  }, 250);
+});
+</script>
+{% endblock %}

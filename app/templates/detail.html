@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% block title %}Průjezd {{ p.id }}{% endblock %}
+{% block content %}
+<div class="toolbar">
+  <a href="/passes">← Průjezdy</a>
+  <span class="spacer"></span>
+  {% if prev %}<a class="btn secondary" href="/passes/{{ prev }}">← Starší</a>{% endif %}
+  {% if next %}<a class="btn secondary" href="/passes/{{ next }}">Novější →</a>{% endif %}
+</div>
+<div class="grid g2 detail" style="grid-template-columns: minmax(0, 2fr) minmax(280px, 1fr)">
+  <div class="card">
+    {% if p.photo %}
+      <div class="toolbar" id="variants">
+        <button type="button" data-v="overlay">S overlayem</button>
+        <button type="button" class="secondary" data-v="gdpr">GDPR</button>
+        <button type="button" class="secondary" data-v="orig">Originál</button>
+        <span class="spacer"></span>
+        <a class="btn secondary" id="dl" href="/photo/{{ p.id }}.jpg?v=overlay&download=1">⬇ Stáhnout</a>
+      </div>
+      <img id="ph" src="/photo/{{ p.id }}.jpg?v=overlay" alt="Průjezd {{ p.id }}"
+           onerror="this.alt='Tahle verze ještě není hotová (čeká na detekci osob).'">
+      <p class="muted" style="margin:10px 0 0">
+        {% if p.persons is none %}Detekce osob: čeká ve frontě / vypnuta.
+        {% elif p.persons == 0 %}Detekce osob: nikdo vidět – GDPR verze = originál.
+        {% else %}Detekce osob: anonymizováno {{ p.persons }}×.{% endif %}
+      </p>
+    {% else %}
+      <div class="empty">Fotka není k dispozici (zatím se stahuje, nebo už ji smazala retence).</div>
+    {% endif %}
+  </div>
+  <div>
+    <div class="card kpi">
+      <div class="title">Rychlost</div>
+      <div class="big {{ 'over-t' if p.over }}">{{ p.speed|n }} <small>km/h</small></div>
+      <dl>
+        <dt>Čas</dt><dd>{{ p.ts_local|czdt }}</dd>
+        <dt>Max. během průjezdu</dt><dd>{{ p.speed_max_cal|n }} km/h</dd>
+        <dt>Limit</dt><dd>{{ s.speed_limit }} km/h {% if p.over %}<span class="badge over">+{{ (p.speed - s.speed_limit)|n }}</span>{% endif %}</dd>
+        <dt>Směr</dt><dd>{{ p.direction_label or '–' }}</dd>
+        <dt>Typ</dt><dd>{{ p.label }}</dd>
+        <dt>Jistota detekce</dt><dd>{{ ((p.score or 0) * 100)|n }} %</dd>
+        <dt>Surová rychlost</dt><dd>{{ p.speed_avg|n(1) }} km/h</dd>
+        <dt>Frigate event</dt><dd style="font-size:12px">{{ p.event_id }}</dd>
+      </dl>
+    </div>
+    <form class="card" method="post" action="/passes/{{ p.id }}">
+      <h2>Správa</h2>
+      <label class="chk" style="display:flex;margin-bottom:10px"><input type="checkbox" name="excluded" value="1" {{ 'checked' if p.excluded }}> vyřadit ze statistik (chybné měření)</label>
+      <textarea name="note" rows="3" style="width:100%" placeholder="Poznámka">{{ p.note or '' }}</textarea>
+      <div class="toolbar" style="margin:10px 0 0"><button type="submit">Uložit</button></div>
+    </form>
+    <form method="post" action="/passes/{{ p.id }}/delete" onsubmit="return confirm('Opravdu smazat průjezd i s fotkou?')">
+      <button class="danger" type="submit">Smazat průjezd</button>
+    </form>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+document.querySelectorAll('#variants button').forEach(b => b.addEventListener('click', () => {
+  const v = b.dataset.v;
+  document.querySelectorAll('#variants button').forEach(x => x.classList.toggle('secondary', x !== b));
+  document.getElementById('ph').src = '/photo/{{ p.id }}.jpg?v=' + v;
+  document.getElementById('dl').href = '/photo/{{ p.id }}.jpg?v=' + v + '&download=1';
+}));
+</script>
+{% endblock %}
