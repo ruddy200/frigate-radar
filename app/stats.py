@@ -1,44 +1,15 @@
-"""Filtry a statistiky nad průjezdy. Kalibrace se aplikuje až při čtení."""
+"""Statistiky nad průjezdy (skupinami měření). Vstupem je seznam z groups.load()."""
 from collections import OrderedDict
-
-from . import db
+from datetime import date, timedelta
 
 PERIODS = {
-    "day": ("Den", "substr(ts_local, 1, 10)"),
-    "week": ("Týden", "date(substr(ts_local, 1, 10), '-6 days', 'weekday 1')"),   # pondělí týdne
-    "month": ("Měsíc", "substr(ts_local, 1, 7)"),
-    "hour": ("Hodina dne", "substr(ts_local, 12, 2)"),
-    "dow": ("Den v týdnu", "strftime('%w', ts_local)"),
+    "day": ("Den", None),
+    "week": ("Týden", None),
+    "month": ("Měsíc", None),
+    "hour": ("Hodina dne", None),
+    "dow": ("Den v týdnu", None),
 }
 DOW = ["Ne", "Po", "Út", "St", "Čt", "Pá", "So"]
-
-
-def build_where(f: dict, cal: float):
-    w, p = [], []
-    if not f.get("include_excluded"):
-        w.append("excluded = 0")
-    if f.get("date_from"):
-        w.append("ts_local >= ?")
-        p.append(f["date_from"])
-    if f.get("date_to"):
-        w.append("ts_local < date(?, '+1 day')")
-        p.append(f["date_to"])
-    if f.get("label"):
-        w.append("label = ?")
-        p.append(f["label"])
-    if f.get("direction"):
-        w.append("direction = ?")
-        p.append(f["direction"])
-    if f.get("min_speed") not in (None, ""):
-        w.append("speed_avg * ? >= ?")
-        p += [cal, float(f["min_speed"])]
-    if f.get("max_speed") not in (None, ""):
-        w.append("speed_avg * ? <= ?")
-        p += [cal, float(f["max_speed"])]
-    if f.get("over_limit"):
-        w.append("speed_avg * ? > ?")
-        p += [cal, float(f["limit"])]
-    return ("WHERE " + " AND ".join(w)) if w else "", p
 
 
 def percentile(sorted_vals, q):
@@ -67,33 +38,40 @@ def aggregate(count: int, speeds: list, limit: float) -> dict:
     }
 
 
-def summary(f: dict, s: dict) -> dict:
-    cal = float(s["calibration"])
-    where, p = build_where(f, cal)
-    rows = db.conn().execute(f"SELECT speed_avg FROM passes {where}", p).fetchall()
-    speeds = [r[0] * cal for r in rows if r[0] is not None]
-    return aggregate(len(rows), speeds, float(s["speed_limit"]))
+def summary(gs: list, s: dict) -> dict:
+    return aggregate(len(gs), [g["speed"] for g in gs if g["speed"] is not None], float(s["speed_limit"]))
 
 
-def grouped(f: dict, s: dict, period: str, key_col: str | None = None) -> list:
-    cal = float(s["calibration"])
-    expr = key_col or PERIODS[period][1]
-    where, p = build_where(f, cal)
-    rows = db.conn().execute(
-        f"SELECT {expr} AS k, speed_avg FROM passes {where} ORDER BY k", p
-    ).fetchall()
-    groups: "OrderedDict[str, list]" = OrderedDict()
-    counts: dict = {}
-    for r in rows:
-        k = r["k"]
-        groups.setdefault(k, [])
-        counts[k] = counts.get(k, 0) + 1
-        if r["speed_avg"] is not None:
-            groups[k].append(r["speed_avg"] * cal)
+def key_for(period: str, g: dict):
+    t = g["ts_local"]
+    if period == "day":
+        return t[:10]
+    if period == "week":
+        d = date.fromisoformat(t[:10])
+        return (d - timedelta(days=d.weekday())).isoformat()
+    if period == "month":
+        return t[:7]
+    if period == "hour":
+        return t[11:13]
+    if period == "dow":
+        return str((date.fromisoformat(t[:10]).weekday() + 1) % 7)   # 0 = neděle
+    if period == "dir":
+        return g["direction"]
+    if period == "label":
+        return g["label"]
+    if period == "camera":
+        return "+".join(sorted(set(g["cameras"])))
+    return None
+
+
+def grouped(gs: list, s: dict, period: str) -> list:
     limit = float(s["speed_limit"])
+    buckets: "OrderedDict[str, list]" = OrderedDict()
+    for g in sorted(gs, key=lambda g: (key_for(period, g) or "")):
+        buckets.setdefault(key_for(period, g), []).append(g)
     out = []
-    for k, speeds in groups.items():
-        a = aggregate(counts[k], speeds, limit)
+    for k, items in buckets.items():
+        a = aggregate(len(items), [g["speed"] for g in items if g["speed"] is not None], limit)
         a["key"] = k
         a["label"] = label_for(period, k)
         out.append(a)
@@ -129,15 +107,12 @@ def label_for(period: str, k):
     return str(k)
 
 
-def histogram(f: dict, s: dict, step: int = 5) -> list:
-    cal = float(s["calibration"])
-    where, p = build_where(f, cal)
-    rows = db.conn().execute(f"SELECT speed_avg FROM passes {where}", p).fetchall()
+def histogram(gs: list, s: dict, step: int = 5) -> list:
     bins: dict = {}
-    for r in rows:
-        if r[0] is None:
+    for g in gs:
+        if g["speed"] is None:
             continue
-        b = int(r[0] * cal // step) * step
+        b = int(g["speed"] // step) * step
         bins[b] = bins.get(b, 0) + 1
     if not bins:
         return []

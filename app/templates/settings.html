@@ -20,7 +20,7 @@
   <fieldset>
     <legend>Měření</legend>
     {% call row('Rychlostní limit (km/h)') %}<input type="number" name="speed_limit" value="{{ s.speed_limit }}" min="5" max="200">{% endcall %}
-    {% call row('Kalibrační koeficient', 'Násobí rychlost z Frigate. Zjistíš kontrolní jízdou: skutečná rychlost ÷ naměřená. Platí zpětně pro všechna data.') %}<input type="number" step="0.01" name="calibration" value="{{ s.calibration }}" min="0.1" max="5">{% endcall %}
+    {% call row('Kalibrační koeficient', 'Násobí rychlost z Frigate (pro kamery bez vlastní kalibrace níže). Skutečná rychlost ÷ naměřená. Platí zpětně.') %}<input type="number" step="0.01" name="calibration" value="{{ s.calibration }}" min="0.1" max="5">{% endcall %}
     {% call row('Platný rozsah (km/h)', 'Měření mimo rozsah se automaticky vyřadí (chodec, cyklista, chyba trackeru).') %}<input type="number" name="min_speed" value="{{ s.min_speed }}"> – <input type="number" name="max_speed" value="{{ s.max_speed }}">{% endcall %}
     {% call row('Název směru →') %}<input name="dir_l2r" value="{{ s.dir_l2r }}">{% endcall %}
     {% call row('Název směru ←') %}<input name="dir_r2l" value="{{ s.dir_r2l }}">{% endcall %}
@@ -28,12 +28,20 @@
 
   <fieldset>
     <legend>Zdroj (Frigate)</legend>
-    {% call row('Kamera', 'Prázdné = všechny kamery.') %}<input name="camera" value="{{ s.camera }}" placeholder="např. zahrada">{% endcall %}
-    {% call row('Zóna s měřením rychlosti') %}<input name="zone" value="{{ s.zone }}">{% endcall %}
+    {% call row('Kamery', 'Oddělené čárkou, např. cam2hq, cam1hq. Prázdné = všechny kamery.') %}<input name="camera" value="{{ s.camera }}" placeholder="cam2hq, cam1hq" style="width:100%">{% endcall %}
+    {% call row('Zóna s měřením rychlosti', 'Stejný název zóny na všech kamerách.') %}<input name="zone" value="{{ s.zone }}">{% endcall %}
     {% call row('Typy objektů', 'Oddělené čárkou (Frigate labely).') %}<input name="labels" value="{{ s.labels }}" style="width:100%">{% endcall %}
     {% call row('Fotky') %}{{ chk('snapshot_crop', 'stahovat jen výřez auta (crop)') }}{% endcall %}
     {% call row('Mazat fotky po (dnech)', '0 = nemazat. Záznamy a statistiky zůstávají.') %}<input type="number" name="photo_retention_days" value="{{ s.photo_retention_days }}" min="0">{% endcall %}
     <p class="muted" style="font-size:13px;margin:4px 0 0">Připojení: MQTT <code>{{ env.MQTT_HOST }}</code>, Frigate <code>{{ env.FRIGATE_URL }}</code>, TZ <code>{{ env.TZ }}</code> (mění se v docker-compose).</p>
+  </fieldset>
+
+  <fieldset id="kamery">
+    <legend>Víc kamer – párování</legend>
+    {% call row('Kalibrace kamer', 'Vlastní koeficient pro každou kameru, např. cam2hq=1.0, cam1hq=0.95. Kamery, které tu nejsou, použijí koeficient výše.') %}<input name="cam_calibration" value="{{ s.cam_calibration }}" placeholder="cam2hq=1.0, cam1hq=1.0" style="width:100%">{% endcall %}
+    {% call row('Okno párování (s)', 'Měření z různých kamer, stejný směr, rozdíl středů průjezdu do tolika sekund = stejné auto. 0 = nepárovat.') %}<input type="number" step="0.5" name="group_window" value="{{ s.group_window }}" min="0" max="60">{% endcall %}
+    {% call row('Rychlost průjezdu', 'Prázdné = průměr ze všech kamer, které auto změřily. Jinak se použije tahle kamera (když auto zachytila).') %}<input name="prefer_camera" value="{{ s.prefer_camera }}" placeholder="průměr">{% endcall %}
+    {% call row('Fotka průjezdu z kamery', 'Která fotka se ukazuje v přehledu a jde do exportu. Prázdné = první kamera.') %}<input name="photo_camera" value="{{ s.photo_camera }}" placeholder="např. cam2hq">{% endcall %}
   </fieldset>
 
   <fieldset id="gdpr">

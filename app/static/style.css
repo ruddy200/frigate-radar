@@ -41,6 +41,7 @@ h2 { font-size: 16px; margin: 0 0 12px; }
 .ph:hover { text-decoration: none; border-color: var(--accent); }
 .ph .img { aspect-ratio: 16/9; background: var(--line) center/cover no-repeat; position: relative; }
 .ph .img .badge { position: absolute; top: 8px; right: 8px; }
+.ph .img .badge.cams { right: auto; left: 8px; background: rgba(0,0,0,.6); color: #fff; }
 .ph .meta { padding: 8px 10px; display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 13px; }
 .ph .meta .sp { font-size: 18px; font-weight: 700; white-space: nowrap; }
 .ph.excl { opacity: .5; }
@@ -79,3 +80,6 @@ th { color: var(--muted); font-weight: 600; font-size: 12px; text-transform: upp
 .sign-prev { width: 96px; height: 96px; object-fit: contain; background: repeating-conic-gradient(var(--line) 0 25%, transparent 0 50%) 0 0/16px 16px; border-radius: 8px; }
 canvas { max-height: 300px; }
 .empty { text-align: center; padding: 40px; color: var(--muted); }
+.members { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; }
+.member.excl { opacity: .55; }
+.member .toolbar { margin: 10px 0 0; }

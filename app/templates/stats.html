@@ -9,7 +9,7 @@
     {% for k in ['day', 'week', 'month'] %}<option value="{{ k }}" {{ 'selected' if period == k }}>{{ periods[k][0]|lower }}</option>{% endfor %}
   </select></label>
 {% endset %}
-{{ filters(f, labels, s, period_html) }}
+{{ filters(f, labels, s, period_html, cameras) }}
 
 <div class="toolbar">
   <a class="btn secondary" href="#" onclick="return setRange(7)">Posledních 7 dní</a>
@@ -30,6 +30,7 @@
       <dt>Změřeno rychlostí</dt><dd>{{ summary.measured }} / {{ summary.count }}</dd>
       {% for d in by_dir %}<dt>{{ {'L2R': s.dir_l2r, 'R2L': s.dir_r2l}.get(d.key, 'směr neznámý') }}</dt><dd>{{ d.count }} aut · ⌀ {{ d.avg|n }}</dd>{% endfor %}
       {% for l in by_label %}<dt>{{ l.key }}</dt><dd>{{ l.count }} · ⌀ {{ l.avg|n }}</dd>{% endfor %}
+      {% if by_cam|length > 1 %}{% for c in by_cam %}<dt>📷 {{ c.key|replace('+', ' + ') }}</dt><dd>{{ c.count }} · ⌀ {{ c.avg|n }}</dd>{% endfor %}{% endif %}
     </dl>
   </div>
 </div>

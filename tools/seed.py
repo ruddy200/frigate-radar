@@ -30,11 +30,23 @@ for d in range(days, -1, -1):
             speed = random.uniform(70, 95)
         left = random.random() < 0.5
         label = random.choices(["car", "truck", "motorcycle", "bus"], [85, 8, 5, 2])[0]
-        base = {"id": eid, "camera": "pozemek", "label": label, "start_time": ts, "top_score": random.uniform(.7, .95),
-                "entered_zones": ["silnice"], "false_positive": False, "velocity_angle": 180 if left else 0,
-                "path_data": [[[0.9 if left else 0.1, 0.35], ts], [[0.1 if left else 0.9, 0.36], ts + 2]]}
-        ing.handle({"type": "update", "after": {**base, "current_estimated_speed": speed * 1.07}})
-        ing.handle({"type": "end", "after": {**base, "average_estimated_speed": speed, "end_time": ts + 3}})
+        dirn = "R2L" if left else "L2R"
+        # cam2 zachytí ~90 % aut, cam1 ~70 %; cam1 vidí auto o ~2 s dřív/později podle směru
+        shots = []
+        if random.random() < 0.9:
+            shots.append(("cam2hq", 0.0, 1.0))
+        if random.random() < 0.7 or not shots:
+            shots.append(("cam1hq", (-2.0 if left else 2.0) + random.uniform(-0.6, 0.6), random.uniform(0.95, 1.08)))
+        for cam, dt, bias in shots:
+            t0 = ts + dt
+            ceid = f"{t0:.6f}-{cam}-{uuid.uuid4().hex[:4]}"
+            sp = speed * bias + random.uniform(-1.5, 1.5)
+            base = {"id": ceid, "camera": cam, "label": label, "start_time": t0, "end_time": t0 + 3,
+                    "top_score": random.uniform(.7, .95), "entered_zones": ["silnice"], "false_positive": False,
+                    "velocity_angle": 180 if left else 0,
+                    "path_data": [[[0.9 if left else 0.1, 0.35], t0], [[0.1 if left else 0.9, 0.36], t0 + 2]]}
+            ing.handle({"type": "update", "after": {**base, "current_estimated_speed": sp * 1.07}})
+            ing.handle({"type": "end", "after": {**base, "average_estimated_speed": sp}})
         n += 1
 print(f"vloženo {n} průjezdů, čekám na stažení fotek a anonymizaci…")
 time.sleep(3)

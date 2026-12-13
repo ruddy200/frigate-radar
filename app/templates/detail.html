@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Průjezd {{ p.id }}{% endblock %}
+{% block title %}Průjezd {{ g.id }}{% endblock %}
 {% block content %}
 <div class="toolbar">
   <a href="/passes">← Průjezdy</a>
@@ -7,49 +7,82 @@
   {% if prev %}<a class="btn secondary" href="/passes/{{ prev }}">← Starší</a>{% endif %}
   {% if next %}<a class="btn secondary" href="/passes/{{ next }}">Novější →</a>{% endif %}
 </div>
-<div class="grid g2 detail" style="grid-template-columns: minmax(0, 2fr) minmax(280px, 1fr)">
-  <div class="card">
-    {% if p.photo %}
-      <div class="toolbar" id="variants">
-        <button type="button" data-v="overlay">S overlayem</button>
-        <button type="button" class="secondary" data-v="gdpr">GDPR</button>
-        <button type="button" class="secondary" data-v="orig">Originál</button>
-        <span class="spacer"></span>
-        <a class="btn secondary" id="dl" href="/photo/{{ p.id }}.jpg?v=overlay&download=1">⬇ Stáhnout</a>
+
+<div class="grid g2" style="grid-template-columns: minmax(0, 2fr) minmax(280px, 1fr); align-items: start">
+  <div>
+    <div class="members">
+    {% for m in g.members %}
+      <div class="card detail member {{ 'excl' if m.excluded }}">
+        <div class="toolbar" style="margin:0 0 10px">
+          <b>📷 {{ m.camera }}</b>
+          <span class="muted">{{ m.ts_local[11:19] }}</span>
+          <span class="{{ 'over-t' if m.speed and m.speed > s.speed_limit }}">{{ m.speed|n }} km/h</span>
+          {% if m.excluded %}<span class="badge ex">vyřazeno</span>{% endif %}
+        </div>
+        {% if m.photo %}
+          <div class="toolbar variants" data-id="{{ m.id }}" style="margin:0 0 8px">
+            <button type="button" data-v="overlay">S overlayem</button>
+            <button type="button" class="secondary" data-v="gdpr">GDPR</button>
+            <button type="button" class="secondary" data-v="orig">Originál</button>
+            <span class="spacer"></span>
+            <a class="btn secondary dl" href="/photo/{{ m.id }}.jpg?v=overlay&download=1">⬇</a>
+          </div>
+          <img class="ph-img" id="ph{{ m.id }}" src="/photo/{{ m.id }}.jpg?v=overlay" alt="Průjezd {{ m.id }}"
+               onerror="this.alt='Tahle verze ještě není hotová (čeká na detekci osob).'">
+          <p class="muted" style="margin:8px 0 0; font-size:13px">
+            {% if m.persons is none %}Detekce osob: čeká ve frontě / vypnuta.
+            {% elif m.persons == 0 %}Detekce osob: nikdo vidět.
+            {% else %}Detekce osob: zakryto {{ m.persons }}×.{% endif %}
+          </p>
+        {% else %}
+          <div class="empty">Fotka není k dispozici.</div>
+        {% endif %}
+        <dl class="kpi" style="display:grid;grid-template-columns:1fr auto;gap:2px 12px;margin:10px 0 0;font-size:13px">
+          <dt class="muted">Max. rychlost</dt><dd style="margin:0;text-align:right">{{ m.speed_max_cal|n }} km/h</dd>
+          <dt class="muted">Surová / kalibrace</dt><dd style="margin:0;text-align:right">{{ m.speed_avg|n(1) }} × {{ m.cal }}</dd>
+          <dt class="muted">Směr / typ</dt><dd style="margin:0;text-align:right">{{ m.direction_label or '–' }} · {{ m.label }}</dd>
+          <dt class="muted">Jistota detekce</dt><dd style="margin:0;text-align:right">{{ ((m.score or 0) * 100)|n }} %</dd>
+          <dt class="muted">Frigate event</dt><dd style="margin:0;text-align:right;font-size:11px">{{ m.event_id }}</dd>
+        </dl>
+        {% if g.members|length > 1 %}
+        <form method="post" action="/passes/{{ m.id }}/split" class="toolbar"
+              onsubmit="return confirm('Odpojit toto měření jako samostatný průjezd?')">
+          <button class="secondary" type="submit" title="Když systém spároval dvě různá auta">Odpojit (jiné auto)</button>
+        </form>
+        {% endif %}
       </div>
-      <img id="ph" src="/photo/{{ p.id }}.jpg?v=overlay" alt="Průjezd {{ p.id }}"
-           onerror="this.alt='Tahle verze ještě není hotová (čeká na detekci osob).'">
-      <p class="muted" style="margin:10px 0 0">
-        {% if p.persons is none %}Detekce osob: čeká ve frontě / vypnuta.
-        {% elif p.persons == 0 %}Detekce osob: nikdo vidět – GDPR verze = originál.
-        {% else %}Detekce osob: anonymizováno {{ p.persons }}×.{% endif %}
-      </p>
-    {% else %}
-      <div class="empty">Fotka není k dispozici (zatím se stahuje, nebo už ji smazala retence).</div>
-    {% endif %}
+    {% endfor %}
+    </div>
   </div>
+
   <div>
     <div class="card kpi">
-      <div class="title">Rychlost</div>
-      <div class="big {{ 'over-t' if p.over }}">{{ p.speed|n }} <small>km/h</small></div>
+      <div class="title">Rychlost průjezdu</div>
+      <div class="big {{ 'over-t' if g.over }}">{{ g.speed|n }} <small>km/h</small></div>
       <dl>
-        <dt>Čas</dt><dd>{{ p.ts_local|czdt }}</dd>
-        <dt>Max. během průjezdu</dt><dd>{{ p.speed_max_cal|n }} km/h</dd>
-        <dt>Limit</dt><dd>{{ s.speed_limit }} km/h {% if p.over %}<span class="badge over">+{{ (p.speed - s.speed_limit)|n }}</span>{% endif %}</dd>
-        <dt>Směr</dt><dd>{{ p.direction_label or '–' }}</dd>
-        <dt>Typ</dt><dd>{{ p.label }}</dd>
-        <dt>Jistota detekce</dt><dd>{{ ((p.score or 0) * 100)|n }} %</dd>
-        <dt>Surová rychlost</dt><dd>{{ p.speed_avg|n(1) }} km/h</dd>
-        <dt>Frigate event</dt><dd style="font-size:12px">{{ p.event_id }}</dd>
+        <dt>Čas</dt><dd>{{ g.ts_local|czdt }}</dd>
+        {% if g.members|length > 1 %}<dt>Měření</dt><dd>{{ g.members|length }} kamery ({{ 'preferovaná ' ~ s.prefer_camera if s.prefer_camera else 'průměr' }})</dd>{% endif %}
+        <dt>Max. během průjezdu</dt><dd>{{ g.speed_max_cal|n }} km/h</dd>
+        <dt>Limit</dt><dd>{{ s.speed_limit }} km/h {% if g.over %}<span class="badge over">+{{ (g.speed - s.speed_limit)|n }}</span>{% endif %}</dd>
+        <dt>Směr</dt><dd>{{ g.direction_label or '–' }}</dd>
+        <dt>Typ</dt><dd>{{ g.label }}</dd>
       </dl>
     </div>
-    <form class="card" method="post" action="/passes/{{ p.id }}">
+    <form class="card" method="post" action="/passes/{{ g.id }}">
       <h2>Správa</h2>
-      <label class="chk" style="display:flex;margin-bottom:10px"><input type="checkbox" name="excluded" value="1" {{ 'checked' if p.excluded }}> vyřadit ze statistik (chybné měření)</label>
-      <textarea name="note" rows="3" style="width:100%" placeholder="Poznámka">{{ p.note or '' }}</textarea>
-      <div class="toolbar" style="margin:10px 0 0"><button type="submit">Uložit</button></div>
+      {% for m in g.members %}
+      <label class="chk" style="display:flex;margin-bottom:8px">
+        <input type="checkbox" name="excluded_{{ m.id }}" value="1" {{ 'checked' if m.excluded }}>
+        vyřadit měření {{ m.camera }}{% if m.note %} <span class="muted">({{ m.note }})</span>{% endif %}
+      </label>
+      {% endfor %}
+      <textarea name="note" rows="3" style="width:100%" placeholder="Poznámka">{{ g.members[0].note or '' }}</textarea>
+      <div class="toolbar" style="margin:10px 0 0">
+        <button type="submit">Uložit</button>
+        <button type="submit" class="secondary" name="exclude_all" value="1">Vyřadit celý průjezd</button>
+      </div>
     </form>
-    <form method="post" action="/passes/{{ p.id }}/delete" onsubmit="return confirm('Opravdu smazat průjezd i s fotkou?')">
+    <form method="post" action="/passes/{{ g.id }}/delete" onsubmit="return confirm('Opravdu smazat průjezd i se všemi fotkami?')">
       <button class="danger" type="submit">Smazat průjezd</button>
     </form>
   </div>
@@ -57,11 +90,14 @@
 {% endblock %}
 {% block scripts %}
 <script>
-document.querySelectorAll('#variants button').forEach(b => b.addEventListener('click', () => {
-  const v = b.dataset.v;
-  document.querySelectorAll('#variants button').forEach(x => x.classList.toggle('secondary', x !== b));
-  document.getElementById('ph').src = '/photo/{{ p.id }}.jpg?v=' + v;
-  document.getElementById('dl').href = '/photo/{{ p.id }}.jpg?v=' + v + '&download=1';
-}));
+document.querySelectorAll('.variants').forEach(bar => {
+  const id = bar.dataset.id;
+  bar.querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
+    const v = b.dataset.v;
+    bar.querySelectorAll('button').forEach(x => x.classList.toggle('secondary', x !== b));
+    document.getElementById('ph' + id).src = '/photo/' + id + '.jpg?v=' + v;
+    bar.querySelector('.dl').href = '/photo/' + id + '.jpg?v=' + v + '&download=1';
+  }));
+});
 </script>
 {% endblock %}

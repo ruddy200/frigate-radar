@@ -12,7 +12,7 @@
     <option value="slow" {{ 'selected' if sort == 'slow' }}>nejpomalejší</option>
   </select></label>
 {% endset %}
-{{ filters(f, labels, s, sort_html) }}
+{{ filters(f, labels, s, sort_html, cameras) }}
 
 <div class="toolbar">
   <span><b>{{ total }}</b> průjezdů · průměr <b>{{ summary.avg|n }}</b> km/h · max <b>{{ summary.max|n }}</b> km/h · nad limitem <b>{{ summary.over }}</b> ({{ summary.over_pct|n }} %)</span>

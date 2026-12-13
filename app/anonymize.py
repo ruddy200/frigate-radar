@@ -155,6 +155,8 @@ def process(pid: int):
             # nikdo vidět není -> GDPR verze = originál, žádná kopie navíc
             c.execute("UPDATE passes SET photo_gdpr = photo, persons = 0 WHERE id = ?", (pid,))
     c.commit()
+    from . import groups
+    groups.bump()
     for d in (db.CACHE_DIR, db.THUMB_DIR):
         try:
             os.remove(os.path.join(d, f"{pid}.jpg"))

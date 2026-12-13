@@ -29,9 +29,12 @@ CREATE TABLE IF NOT EXISTS passes (
     photo_gdpr  TEXT,                   -- anonymizovaná kopie (nebo stejná cesta, když nebyl nikdo vidět)
     persons     INTEGER,                -- počet detekovaných osob (NULL = nezpracováno)
     excluded    INTEGER NOT NULL DEFAULT 0,
-    note        TEXT
+    note        TEXT,
+    ts_end      REAL,                   -- konec sledování objektu (pro párování kamer)
+    group_id    INTEGER                 -- id prvního měření stejného auta (víc kamer = jeden průjezd)
 );
 CREATE INDEX IF NOT EXISTS ix_passes_ts_local ON passes(ts_local);
+CREATE INDEX IF NOT EXISTS ix_passes_ts ON passes(ts);
 CREATE TABLE IF NOT EXISTS settings (
     key   TEXT PRIMARY KEY,
     value TEXT
@@ -40,12 +43,16 @@ CREATE TABLE IF NOT EXISTS settings (
 
 DEFAULTS = {
     # filtr událostí
-    "camera": "",                       # prázdné = libovolná kamera
+    "camera": "",                       # kamery oddělené čárkou, prázdné = libovolná
     "zone": "silnice",
     "labels": "car,motorcycle,bus,truck",
     # měření
     "speed_limit": 50,
-    "calibration": 1.0,                 # násobí se surová rychlost
+    "calibration": 1.0,                 # násobí se surová rychlost (kamery bez vlastní kalibrace)
+    "cam_calibration": "",              # 'cam2hq=1.0, cam1hq=1.0' – kalibrace pro jednotlivé kamery
+    "group_window": 8.0,                  # s – měření z různých kamer blíž než tohle = stejné auto (0 = nepárovat)
+    "prefer_camera": "",                # prázdné = průměr ze všech kamer, jinak rychlost z téhle kamery
+    "photo_camera": "",                 # fotka průjezdu přednostně z téhle kamery
     "min_speed": 5,                     # mimo rozsah => automaticky vyřazeno
     "max_speed": 150,
     "dir_l2r": "→ doprava",
@@ -93,9 +100,11 @@ def init():
     c = conn()
     c.executescript(SCHEMA)
     cols = {r["name"] for r in c.execute("PRAGMA table_info(passes)")}
-    for col, typ in (("photo_gdpr", "TEXT"), ("persons", "INTEGER")):
+    for col, typ in (("photo_gdpr", "TEXT"), ("persons", "INTEGER"), ("ts_end", "REAL"), ("group_id", "INTEGER")):
         if col not in cols:
             c.execute(f"ALTER TABLE passes ADD COLUMN {col} {typ}")
+    c.execute("UPDATE passes SET group_id = id WHERE group_id IS NULL")   # stará data: každé měření = vlastní průjezd
+    c.execute("CREATE INDEX IF NOT EXISTS ix_passes_group ON passes(group_id)")
     c.commit()
 
 

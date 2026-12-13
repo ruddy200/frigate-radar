@@ -16,7 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from PIL import Image
 
-from . import anonymize, db, overlay, stats
+from . import anonymize, db, groups, overlay, stats
 from .ingest import Ingestor, cleanup_loop
 
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"),
@@ -73,8 +73,9 @@ async def basic_auth(request: Request, call_next):
 
 # ---------- pomocné ----------
 def enrich(row, s) -> dict:
+    """Jedno měření (řádek) – kalibrovaná rychlost podle kamery."""
     p = dict(row)
-    cal = float(s["calibration"])
+    cal = groups.cal_for(p.get("camera"), s)
     p["speed"] = p["speed_avg"] * cal if p["speed_avg"] is not None else None
     p["speed_max_cal"] = p["speed_max"] * cal if p["speed_max"] is not None else None
     p["direction_label"] = {"L2R": s["dir_l2r"], "R2L": s["dir_r2l"]}.get(p["direction"], "")
@@ -89,6 +90,7 @@ def filters_from(request: Request, s: dict) -> dict:
         "date_to": q.get("date_to", ""),
         "label": q.get("label", ""),
         "direction": q.get("direction", ""),
+        "camera": q.get("camera", ""),
         "min_speed": q.get("min_speed", ""),
         "max_speed": q.get("max_speed", ""),
         "over_limit": q.get("over_limit", ""),
@@ -110,14 +112,37 @@ def get_pass(pid: int):
     return row
 
 
+def get_group(pid: int, s: dict):
+    g = groups.get(pid, s)
+    if not g:
+        raise HTTPException(404, "Průjezd nenalezen")
+    return g
+
+
 def labels_in_db():
     return [r[0] for r in db.conn().execute("SELECT DISTINCT label FROM passes ORDER BY label")]
+
+
+def cameras_in_db():
+    return [r[0] for r in db.conn().execute("SELECT DISTINCT camera FROM passes WHERE camera IS NOT NULL ORDER BY camera")]
 
 
 def ctx(request: Request, **kw):
     s = kw.pop("s", None) or db.get_settings()
     return {"request": request, "s": s, "mqtt_ok": ingestor.connected,
-            "mqtt_disabled": os.environ.get("MQTT_DISABLED") == "1", **kw}
+            "mqtt_disabled": os.environ.get("MQTT_DISABLED") == "1",
+            "multi_cam": len(cameras_in_db()) > 1, **kw}
+
+
+def remove_files(row):
+    paths = [os.path.join(db.THUMB_DIR, f"{row['id']}.jpg"), os.path.join(db.CACHE_DIR, f"{row['id']}.jpg")]
+    if row["photo"]:
+        paths += [os.path.join(db.SNAP_DIR, row["photo"]), os.path.join(db.SNAP_DIR, anonymize.gdpr_rel(row["photo"]))]
+    for path in paths:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
 
 
 # ---------- stránky ----------
@@ -129,19 +154,19 @@ def dashboard(request: Request):
     week_from = (today - timedelta(days=today.weekday())).isoformat()
     month_from = today.replace(day=1).isoformat()
     last30 = (today - timedelta(days=29)).isoformat()
+    recent = groups.load({"date_from": min(last30, month_from), "date_to": t}, s)
+    between = lambda a, b: [g for g in recent if a <= g["ts_local"][:10] <= b]  # noqa: E731
     kpis = {
-        "today": stats.summary({"date_from": t, "date_to": t}, s),
-        "week": stats.summary({"date_from": week_from, "date_to": t}, s),
-        "month": stats.summary({"date_from": month_from, "date_to": t}, s),
-        "all": stats.summary({}, s),
+        "today": stats.summary(between(t, t), s),
+        "week": stats.summary(between(week_from, t), s),
+        "month": stats.summary(between(month_from, t), s),
+        "all": stats.summary(groups.load_slow_ok({}, s), s),
     }
-    daily = stats.grouped({"date_from": last30, "date_to": t}, s, "day")
-    hourly = stats.grouped({"date_from": t, "date_to": t}, s, "hour")
-    latest = [enrich(r, s) for r in db.conn().execute(
-        "SELECT * FROM passes WHERE excluded = 0 ORDER BY ts DESC LIMIT 12")]
-    fastest = [enrich(r, s) for r in db.conn().execute(
-        "SELECT * FROM passes WHERE excluded = 0 AND ts_local >= ? AND speed_avg IS NOT NULL "
-        "ORDER BY speed_avg DESC LIMIT 5", (week_from,))]
+    daily = stats.grouped(between(last30, t), s, "day")
+    hourly = stats.grouped(between(t, t), s, "hour")
+    latest = list(reversed(recent))[:12]
+    fastest = sorted([g for g in between(week_from, t) if g["speed"] is not None],
+                     key=lambda g: -g["speed"])[:5]
     return tpl.TemplateResponse("dashboard.html", ctx(
         request, s=s, kpis=kpis, daily=daily, hourly=hourly, latest=latest, fastest=fastest,
         week_from=week_from, today=t))
@@ -151,62 +176,90 @@ def dashboard(request: Request):
 def passes(request: Request, page: int = 1):
     s = db.get_settings()
     f = filters_from(request, s)
-    cal = float(s["calibration"])
-    where, p = stats.build_where(f, cal)
     sort = request.query_params.get("sort", "new")
-    order = {"new": "ts DESC", "old": "ts ASC", "fast": "speed_avg DESC", "slow": "speed_avg ASC"}.get(sort, "ts DESC")
-    c = db.conn()
-    total = c.execute(f"SELECT COUNT(*) FROM passes {where}", p).fetchone()[0]
+    gs = groups.load(f, s)
+    summary = stats.summary(gs, s)
+    nospeed = lambda g: g["speed"] is None  # noqa: E731
+    if sort == "old":
+        gs.sort(key=lambda g: g["ts"])
+    elif sort == "fast":
+        gs.sort(key=lambda g: (nospeed(g), -(g["speed"] or 0)))
+    elif sort == "slow":
+        gs.sort(key=lambda g: (nospeed(g), g["speed"] or 0))
+    else:
+        gs.sort(key=lambda g: -g["ts"])
+    total = len(gs)
     page = max(1, page)
-    rows = c.execute(f"SELECT * FROM passes {where} ORDER BY {order} NULLS LAST LIMIT ? OFFSET ?",
-                     p + [PAGE_SIZE, (page - 1) * PAGE_SIZE]).fetchall()
     pages = max(1, -(-total // PAGE_SIZE))
+    items = gs[(page - 1) * PAGE_SIZE: page * PAGE_SIZE]
     return tpl.TemplateResponse("passes.html", ctx(
-        request, s=s, f=f, sort=sort, items=[enrich(r, s) for r in rows], total=total,
-        page=page, pages=pages, qs=qs(f, sort=sort), labels=labels_in_db(),
-        summary=stats.summary(f, s)))
+        request, s=s, f=f, sort=sort, items=items, total=total,
+        page=page, pages=pages, qs=qs(f, sort=sort), labels=labels_in_db(), cameras=cameras_in_db(),
+        summary=summary))
 
 
 @app.get("/passes/{pid}")
 def pass_detail(request: Request, pid: int):
     s = db.get_settings()
-    p = enrich(get_pass(pid), s)
+    g = get_group(pid, s)
+    for m in g["members"]:
+        m["direction_label"] = {"L2R": s["dir_l2r"], "R2L": s["dir_r2l"]}.get(m["direction"], "")
     c = db.conn()
-    prev = c.execute("SELECT id FROM passes WHERE ts < ? ORDER BY ts DESC LIMIT 1", (p["ts"],)).fetchone()
-    nxt = c.execute("SELECT id FROM passes WHERE ts > ? ORDER BY ts ASC LIMIT 1", (p["ts"],)).fetchone()
+    prev = c.execute("SELECT id FROM passes WHERE id = group_id AND ts < ? ORDER BY ts DESC LIMIT 1", (g["ts"],)).fetchone()
+    nxt = c.execute("SELECT id FROM passes WHERE id = group_id AND ts > ? ORDER BY ts ASC LIMIT 1", (g["ts"],)).fetchone()
     return tpl.TemplateResponse("detail.html", ctx(
-        request, s=s, p=p, prev=prev[0] if prev else None, next=nxt[0] if nxt else None))
+        request, s=s, g=g, prev=prev[0] if prev else None, next=nxt[0] if nxt else None))
 
 
 @app.post("/passes/{pid}")
-def pass_update(pid: int, excluded: str = Form(""), note: str = Form("")):
-    get_pass(pid)
+async def pass_update(request: Request, pid: int):
+    """Uloží vyřazení jednotlivých měření a poznámku k průjezdu."""
+    s = db.get_settings()
+    g = get_group(pid, s)
+    form = await request.form()
     c = db.conn()
-    c.execute("UPDATE passes SET excluded = ?, note = ? WHERE id = ?",
-              (1 if excluded else 0, note.strip() or None, pid))
+    exclude_all = form.get("exclude_all") == "1"
+    for m in g["members"]:
+        ex = 1 if (exclude_all or form.get(f"excluded_{m['id']}")) else 0
+        c.execute("UPDATE passes SET excluded = ? WHERE id = ?", (ex, m["id"]))
+    note = (form.get("note") or "").strip() or None
+    c.execute("UPDATE passes SET note = NULL WHERE group_id = ?", (g["id"],))
+    c.execute("UPDATE passes SET note = ? WHERE id = ?", (note, g["id"]))
     c.commit()
-    try:
-        os.remove(os.path.join(db.CACHE_DIR, f"{pid}.jpg"))
-    except OSError:
-        pass
+    groups.invalidate(g["id"])
+    groups.bump()
+    return RedirectResponse(f"/passes/{g['id']}", 303)
+
+
+@app.post("/passes/{pid}/split")
+def pass_split(pid: int):
+    """Odpojí měření od skupiny (špatně spárované auto)."""
+    row = get_pass(pid)
+    gid = row["group_id"]
+    c = db.conn()
+    if gid == pid:   # odpojujeme první měření -> zbytek skupiny dostane nové id
+        rest = [r[0] for r in c.execute("SELECT id FROM passes WHERE group_id = ? AND id != ? ORDER BY ts", (gid, pid))]
+        if rest:
+            c.execute(f"UPDATE passes SET group_id = ? WHERE id IN ({','.join('?' * len(rest))})", [rest[0]] + rest)
+            groups.invalidate(rest[0])
+    c.execute("UPDATE passes SET group_id = id WHERE id = ?", (pid,))
+    c.commit()
+    groups.invalidate(pid)
+    groups.bump()
     return RedirectResponse(f"/passes/{pid}", 303)
 
 
 @app.post("/passes/{pid}/delete")
 def pass_delete(pid: int):
-    row = get_pass(pid)
-    if row["photo"]:
-        for path in (os.path.join(db.SNAP_DIR, row["photo"]),
-                     os.path.join(db.SNAP_DIR, anonymize.gdpr_rel(row["photo"])),
-                     os.path.join(db.THUMB_DIR, f"{pid}.jpg"),
-                     os.path.join(db.CACHE_DIR, f"{pid}.jpg")):
-            try:
-                os.remove(path)
-            except OSError:
-                pass
+    """Smaže celý průjezd (všechna měření i fotky)."""
+    s = db.get_settings()
+    g = get_group(pid, s)
     c = db.conn()
-    c.execute("DELETE FROM passes WHERE id = ?", (pid,))
+    for m in g["members"]:
+        remove_files(m)
+        c.execute("DELETE FROM passes WHERE id = ?", (m["id"],))
     c.commit()
+    groups.bump()
     return RedirectResponse("/passes", 303)
 
 
@@ -215,57 +268,60 @@ def stats_page(request: Request):
     s = db.get_settings()
     f = filters_from(request, s)
     if not f["date_from"] and not f["date_to"]:
-        f["date_from"] = (date.today() - timedelta(days=29)).isoformat()
-        f["date_to"] = date.today().isoformat()
+        f["date_from"], f["date_to"] = groups.default_range()
     period = request.query_params.get("period", "day")
     if period not in ("day", "week", "month"):
         period = "day"
+    gs = groups.load(f, s)
     return tpl.TemplateResponse("stats.html", ctx(
-        request, s=s, f=f, period=period, periods=stats.PERIODS, labels=labels_in_db(),
-        summary=stats.summary(f, s),
-        rows=stats.grouped(f, s, period),
-        hourly=stats.grouped(f, s, "hour"),
-        dow=stats.grouped(f, s, "dow"),
-        hist=stats.histogram(f, s),
-        by_dir=stats.grouped(f, s, "dir", key_col="direction"),
-        by_label=stats.grouped(f, s, "label", key_col="label"),
+        request, s=s, f=f, period=period, periods=stats.PERIODS, labels=labels_in_db(), cameras=cameras_in_db(),
+        summary=stats.summary(gs, s),
+        rows=stats.grouped(gs, s, period),
+        hourly=stats.grouped(gs, s, "hour"),
+        dow=stats.grouped(gs, s, "dow"),
+        hist=stats.histogram(gs, s),
+        by_dir=stats.grouped(gs, s, "dir"),
+        by_label=stats.grouped(gs, s, "label"),
+        by_cam=stats.grouped(gs, s, "camera"),
         qs=qs(f)))
+
+
+def num(v):
+    return fmt(v, 1).replace(".", ",")
 
 
 def stats_csv(rows, period: str, s) -> str:
     buf = io.StringIO()
-    buf.write("\ufeff")  # BOM, ať Excel pozná UTF-8
+    buf.write("﻿")  # BOM, ať Excel pozná UTF-8
     w = csv.writer(buf, delimiter=";")
     w.writerow([stats.PERIODS.get(period, (period,))[0].lower(), "pocet_aut", "zmereno", "prumer_kmh",
                 "median_kmh", "p85_kmh", "min_kmh", "max_kmh", f"nad_{s['speed_limit']}_pocet", "nad_limitem_pct"])
     for a in rows:
-        w.writerow([a["label"], a["count"], a["measured"]] +
-                   [fmt(a[k], 1).replace(".", ",") for k in ("avg", "median", "p85", "min", "max")] +
-                   [a["over"], fmt(a["over_pct"], 1).replace(".", ",")])
+        w.writerow([a["label"], a["count"], a["measured"]] + [num(a[k]) for k in ("avg", "median", "p85", "min", "max")] +
+                   [a["over"], num(a["over_pct"])])
     return buf.getvalue()
 
 
-def passes_csv(items, s, photo_names=None) -> str:
+def passes_csv(gs, s, photo_names=None) -> str:
+    cams = sorted({c for g in gs for c in g["cameras"]})
     buf = io.StringIO()
-    buf.write("\ufeff")
+    buf.write("﻿")
     w = csv.writer(buf, delimiter=";")
-    w.writerow(["id", "cas", "typ", "smer", "rychlost_kmh", "max_rychlost_kmh", "nad_limitem",
-                "vyrazeno", "poznamka", "fotka"])
-    for e in items:
-        w.writerow([e["id"], e["ts_local"], e["label"], e["direction_label"],
-                    fmt(e["speed"], 1).replace(".", ","), fmt(e["speed_max_cal"], 1).replace(".", ","),
-                    "ano" if e["over"] else "ne", "ano" if e["excluded"] else "ne", e["note"] or "",
-                    (photo_names or {}).get(e["id"], "")])
+    w.writerow(["id", "cas", "typ", "smer", "rychlost_kmh", "max_rychlost_kmh", "nad_limitem", "pocet_kamer"] +
+               [f"rychlost_{c}" for c in cams] + ["vyrazeno", "poznamka", "fotka"])
+    for g in gs:
+        per = {m["camera"]: m["speed"] for m in g["members"] if not m["excluded"]}
+        w.writerow([g["id"], g["ts_local"], g["label"], g["direction_label"], num(g["speed"]), num(g["speed_max_cal"]),
+                    "ano" if g["over"] else "ne", len(set(g["cameras"]))] + [num(per.get(c)) for c in cams] +
+                   ["ano" if g["excluded"] else "ne", g["note"] or "", (photo_names or {}).get(g["id"], "")])
     return buf.getvalue()
 
 
 @app.get("/export.csv")
 def export_csv(request: Request):
     s = db.get_settings()
-    f = filters_from(request, s)
-    where, p = stats.build_where(f, float(s["calibration"]))
-    items = [enrich(r, s) for r in db.conn().execute(f"SELECT * FROM passes {where} ORDER BY ts", p)]
-    return Response(passes_csv(items, s), media_type="text/csv; charset=utf-8",
+    gs = groups.load(filters_from(request, s), s)
+    return Response(passes_csv(gs, s), media_type="text/csv; charset=utf-8",
                     headers={"Content-Disposition": 'attachment; filename="prujezdy.csv"'})
 
 
@@ -276,40 +332,42 @@ def export_stats_csv(request: Request):
     period = request.query_params.get("period", "day")
     if period not in stats.PERIODS:
         period = "day"
-    return Response(stats_csv(stats.grouped(f, s, period), period, s), media_type="text/csv; charset=utf-8",
+    gs = groups.load(f, s)
+    return Response(stats_csv(stats.grouped(gs, s, period), period, s), media_type="text/csv; charset=utf-8",
                     headers={"Content-Disposition": f'attachment; filename="statistika_{period}.csv"'})
 
 
 @app.get("/export.zip")
 def export_zip(request: Request):
-    """Balík pro město: CSV průjezdů, statistiky a GDPR fotky (nikdy originály)."""
+    """Balík pro město: CSV průjezdů, statistiky a GDPR fotky (nikdy originály), jedna fotka na auto."""
     s = db.get_settings()
     f = filters_from(request, s)
     photos = request.query_params.get("photos", "overlay")   # overlay | gdpr | none
-    where, p = stats.build_where(f, float(s["calibration"]))
-    items = [enrich(r, s) for r in db.conn().execute(f"SELECT * FROM passes {where} ORDER BY ts", p)]
+    gs = groups.load(f, s)
     tmp = tempfile.NamedTemporaryFile(suffix=".zip", delete=False, dir=db.DATA_DIR)
     names = {}
     missing = 0
     with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
         if photos != "none":
-            for e in items:
-                if not e["photo"]:
+            for g in gs:
+                if not g["photo_id"]:
                     continue
-                path = render_overlay(e, s) if photos == "overlay" else photo_src(e, "gdpr")
-                if s["anon_enabled"] and e["persons"] is None:
+                row = get_pass(g["photo_id"])
+                path = render_overlay(row, s) if photos == "overlay" else photo_src(row, "gdpr")
+                if s["anon_enabled"] and row["persons"] is None:
                     path = None   # ještě neprošlo anonymizací
                 if path is None:
                     missing += 1
                     continue
-                name = f"fotky/{e['ts_local'][:10]}/{e['ts_local'][11:19].replace(':', '')}_{e['id']}.jpg"
+                name = f"fotky/{g['ts_local'][:10]}/{g['ts_local'][11:19].replace(':', '')}_{g['id']}.jpg"
                 z.write(path, name, compress_type=zipfile.ZIP_STORED)
-                names[e["id"]] = name
-        z.writestr("prujezdy.csv", passes_csv(items, s, names))
+                names[g["id"]] = name
+        z.writestr("prujezdy.csv", passes_csv(gs, s, names))
         for period in ("day", "week", "month", "hour", "dow"):
-            z.writestr(f"statistika_{period}.csv", stats_csv(stats.grouped(f, s, period), period, s))
-        a = stats.summary(f, s)
-        z.writestr("souhrn.txt", "\n".join([
+            z.writestr(f"statistika_{period}.csv", stats_csv(stats.grouped(gs, s, period), period, s))
+        a = stats.summary(gs, s)
+        multi = any(len(set(g["cameras"])) > 1 for g in gs)
+        z.writestr("souhrn.txt", "\n".join(x for x in [
             "Měření rychlosti – souhrn",
             f"Období: {f['date_from'] or 'začátek'} – {f['date_to'] or 'dnes'}",
             f"Místo: {s['location_text'] or '-'}",
@@ -324,10 +382,11 @@ def export_zip(request: Request):
             "",
             "Rychlost je odhad z kamerového záznamu (Frigate NVR, kalibrováno kontrolní jízdou),",
             "slouží pro statistické účely, ne jako podklad pro správní řízení.",
-            "Osoby na fotkách jsou automaticky začerněny/anonymizovány." if s["anon_enabled"] else "",
-            f"Fotek bez dokončené anonymizace (nevloženo): {missing}" if missing else "",
-            "Vyřazená (chybná) měření nejsou zahrnuta." if not f["include_excluded"] else "",
-        ]))
+            "Vozidla zachycená více kamerami jsou započítána jednou, rychlost je průměr z kamer." if multi else None,
+            "Osoby na fotkách jsou automaticky začerněny/anonymizovány." if s["anon_enabled"] else None,
+            f"Fotek bez dokončené anonymizace (nevloženo): {missing}" if missing else None,
+            "Vyřazená (chybná) měření nejsou zahrnuta." if not f["include_excluded"] else None,
+        ] if x is not None))
     tmp.close()
     fname = f"mereni_rychlosti_{f['date_from'] or 'vse'}_{f['date_to'] or ''}.zip".replace("_.zip", ".zip")
 
@@ -354,7 +413,7 @@ def photo_src(row, variant: str):
 
 
 def render_overlay(row, s) -> str:
-    """Vrátí cestu k (cachované) fotce s overlayem."""
+    """Vrátí cestu k (cachované) fotce s overlayem. Rychlost = kombinovaná za celý průjezd."""
     cached = os.path.join(db.CACHE_DIR, f"{row['id']}.jpg")
     if not os.path.exists(cached):
         base = None
@@ -366,7 +425,12 @@ def render_overlay(row, s) -> str:
             base = photo_src(row, "orig")
         if base is None:
             return None
-        img = overlay.render(Image.open(base), enrich(row, s), s)
+        info = enrich(row, s)
+        g = groups.get(row["id"], s)
+        if g:
+            info["speed"] = g["speed"]
+            info["direction_label"] = g["direction_label"] or info["direction_label"]
+        img = overlay.render(Image.open(base), info, s)
         with open(cached, "wb") as fh:
             fh.write(overlay.to_jpeg(img))
     return cached

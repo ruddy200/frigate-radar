@@ -14,9 +14,10 @@
 
 {% macro photo_card(p, s) %}
 <a class="ph {{ 'excl' if p.excluded }}" href="/passes/{{ p.id }}">
-  <div class="img" {% if p.photo %}style="background-image:url('/thumb/{{ p.id }}.jpg')"{% endif %}>
+  <div class="img" {% if p.photo_id %}style="background-image:url('/thumb/{{ p.photo_id }}.jpg')"{% endif %}>
     {% if p.excluded %}<span class="badge ex">vyřazeno</span>
     {% elif p.over %}<span class="badge over">nad limitem</span>{% endif %}
+    {% if p.cameras and p.cameras|unique|list|length > 1 %}<span class="badge cams" title="{{ p.cameras|join(' + ') }}">📷×{{ p.cameras|unique|list|length }}</span>{% endif %}
   </div>
   <div class="meta">
     <span class="sp {{ 'over-t' if p.over }}">{{ p.speed|n }} km/h</span>
@@ -25,7 +26,7 @@
 </a>
 {% endmacro %}
 
-{% macro filters(f, labels, s, extra='') %}
+{% macro filters(f, labels, s, extra='', cameras=[]) %}
 <form class="filters card" method="get">
   <label>Od <input type="date" name="date_from" value="{{ f.date_from }}"></label>
   <label>Do <input type="date" name="date_to" value="{{ f.date_to }}"></label>
@@ -38,6 +39,12 @@
       <option value="L2R" {{ 'selected' if f.direction == 'L2R' }}>{{ s.dir_l2r }}</option>
       <option value="R2L" {{ 'selected' if f.direction == 'R2L' }}>{{ s.dir_r2l }}</option>
     </select></label>
+  {% if cameras|length > 1 %}
+  <label>Kamera
+    <select name="camera"><option value="">všechny</option>
+      {% for c in cameras %}<option value="{{ c }}" {{ 'selected' if f.camera == c }}>{{ c }}</option>{% endfor %}
+    </select></label>
+  {% endif %}
   <label>Rychlost od <input type="number" name="min_speed" value="{{ f.min_speed }}" min="0"></label>
   <label>do <input type="number" name="max_speed" value="{{ f.max_speed }}" min="0"></label>
   <label class="chk"><input type="checkbox" name="over_limit" value="1" {{ 'checked' if f.over_limit }}> jen nad limitem</label>

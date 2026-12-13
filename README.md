@@ -9,6 +9,9 @@ nastavení overlaye do fotek a export balíku pro město.
 - **GDPR**: na každé fotce se na CPU (YOLOX-S, ONNX, 1 vlákno, ~0,3–1,5 s na fotku) hledají osoby
   a v GDPR kopii se zakryjí (černý obdélník / kostičky / rozmazání).
 - **Tři verze fotky**: originál, GDPR verze, GDPR verze s overlayem (rychlost, čas, místo, směr, značka limitu nebo vlastní obrázek).
+- **Víc kamer**: když auto zachytí víc kamer (stejný směr, středy průjezdu blíž než nastavené okno),
+  radar měření spojí do jednoho průjezdu. Statistiky počítají auto jednou, rychlost je průměr z kamer
+  (nebo z preferované kamery). Každá kamera má vlastní kalibraci, špatně spárované měření jde v detailu odpojit.
 - **Export pro město** (`📦 Balík pro město` ve Statistikách): ZIP s `prujezdy.csv`, `statistika_*.csv`, `souhrn.txt`
   a fotkami. Fotky jsou vždy jen GDPR verze, originály se nikdy neexportují.
 

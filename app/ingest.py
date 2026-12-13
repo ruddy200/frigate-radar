@@ -14,7 +14,7 @@ import httpx
 import paho.mqtt.client as mqtt
 from PIL import Image
 
-from . import anonymize, db
+from . import anonymize, db, groups
 
 log = logging.getLogger("ingest")
 
@@ -104,7 +104,8 @@ class Ingestor:
             return
         s = db.get_settings()
         labels = {x.strip() for x in s["labels"].split(",") if x.strip()}
-        if s["camera"] and obj.get("camera") != s["camera"]:
+        cams = groups.cameras(s)
+        if cams and obj.get("camera") not in cams:
             return
         if labels and obj.get("label") not in labels:
             return
@@ -129,23 +130,26 @@ class Ingestor:
         avg = obj.get("average_estimated_speed") or None
         vmax = obj.get("max_estimated_speed") or seen_max or None
         ts = float(obj.get("start_time") or now)
+        ts_end = float(obj.get("end_time") or now)
 
         excluded, note = 0, None
         if avg is not None:
-            cal = avg * float(s["calibration"])
+            cal = avg * groups.cal_for(obj.get("camera"), s)
             if cal < float(s["min_speed"]) or cal > float(s["max_speed"]):
                 excluded, note = 1, "automaticky: rychlost mimo povolený rozsah"
 
         c = db.conn()
         cur_ = c.execute(
-            "INSERT OR IGNORE INTO passes(event_id, camera, label, ts, ts_local, speed_avg, speed_max, "
-            "direction, score, excluded, note) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-            (eid, obj.get("camera"), obj.get("label"), ts, local_str(ts), avg, vmax,
+            "INSERT OR IGNORE INTO passes(event_id, camera, label, ts, ts_end, ts_local, speed_avg, speed_max, "
+            "direction, score, excluded, note) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+            (eid, obj.get("camera"), obj.get("label"), ts, ts_end, local_str(ts), avg, vmax,
              detect_direction(obj), obj.get("top_score") or obj.get("score"), excluded, note),
         )
         c.commit()
         if cur_.rowcount:
-            log.info("Průjezd %s %s %.1f km/h", eid, obj.get("label"), avg or 0)
+            gid = groups.assign_group(cur_.lastrowid, s)
+            log.info("Průjezd %s %s %s %.1f km/h%s", eid, obj.get("camera"), obj.get("label"), avg or 0,
+                     f" (spárováno s #{gid})" if gid != cur_.lastrowid else "")
             threading.Thread(target=self.fetch_snapshot, args=(eid, ts, s["snapshot_crop"]),
                              daemon=True).start()
 
@@ -184,6 +188,7 @@ class Ingestor:
                     c = db.conn()
                     c.execute("UPDATE passes SET photo = ? WHERE event_id = ?", (rel, eid))
                     c.commit()
+                    groups.bump()
                     row = c.execute("SELECT id FROM passes WHERE event_id = ?", (eid,)).fetchone()
                     if row:
                         anonymize.enqueue(row["id"])
@@ -217,6 +222,7 @@ def cleanup_loop():
                     c.execute("UPDATE passes SET photo = NULL, photo_gdpr = NULL WHERE id = ?", (r["id"],))
                 c.commit()
                 if rows:
+                    groups.bump()
                     log.info("Retence: smazáno %d fotek", len(rows))
         except Exception:  # noqa: BLE001
             log.exception("cleanup")
