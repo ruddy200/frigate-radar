@@ -31,6 +31,20 @@ PAGE_SIZE = 48
 app = FastAPI(title="Frigate Radar", docs_url=None, redoc_url=None)
 app.mount("/static", StaticFiles(directory=os.path.join(BASE, "static")), name="static")
 tpl = Jinja2Templates(directory=os.path.join(BASE, "templates"))
+
+
+def _asset_version() -> str:
+    """Otisk statických souborů – mění adresu stylů při každé změně (obejde cache Cloudflare i prohlížeče)."""
+    import hashlib
+    h = hashlib.sha1()
+    static = os.path.join(BASE, "static")
+    for name in sorted(os.listdir(static)):
+        with open(os.path.join(static, name), "rb") as fh:
+            h.update(fh.read())
+    return h.hexdigest()[:10]
+
+
+tpl.env.globals["asset_v"] = _asset_version()
 ingestor = Ingestor()
 
 
