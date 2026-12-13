@@ -8,7 +8,7 @@
   {% if next %}<a class="btn secondary" href="/passes/{{ next }}">Novější →</a>{% endif %}
 </div>
 
-<div class="grid g2" style="grid-template-columns: minmax(0, 2fr) minmax(280px, 1fr); align-items: start">
+<div class="detail-layout">
   <div>
     <div class="members">
     {% for m in g.members %}
@@ -46,19 +46,30 @@
         </dl>
         {% if g.members|length > 1 %}
         <form method="post" action="/passes/{{ m.id }}/split" class="toolbar"
-              onsubmit="return confirm('Odpojit toto měření jako samostatný průjezd?')">
-          <button class="secondary" type="submit" title="Když systém spároval dvě různá auta">Odpojit (jiné auto)</button>
+              onsubmit="return confirm('Tohle měření patří k jinému autu? Oddělí se jako samostatný průjezd.')">
+          <button class="secondary" type="submit" title="Systém spojil dvě různá auta – tohle měření se oddělí jako samostatný průjezd">Není to stejné auto</button>
         </form>
         {% endif %}
+      </div>
+    {% endfor %}
+    {% for cam in missing %}
+      <div class="card member missing">
+        <b>📷 {{ cam }}</b>
+        <p style="margin:6px 0 0">Tuhle jízdu kamera nezachytila (nebo měření nespadlo do okna párování {{ s.group_window }} s).</p>
+        <ul>
+          <li>auto nerozpoznala – typicky v noci nebo za překážkou,</li>
+          <li>auto neprojelo zónou <code>{{ s.zone }}</code> na téhle kameře,</li>
+          <li>měření přišlo s větším časovým odstupem – pak je jako samostatný průjezd vedle.</li>
+        </ul>
       </div>
     {% endfor %}
     </div>
   </div>
 
-  <div>
+  <div class="detail-side">
     <div class="card kpi">
-      <div class="title">Rychlost průjezdu</div>
-      <div class="big {{ 'over-t' if g.over }}">{{ g.speed|n }} <small>km/h</small></div>
+      <h3 class="kpi-title">Rychlost průjezdu</h3>
+      <div class="big {{ 'bad-t' if g.speed and g.speed > s.speed_limit + 10 else 'mild-t' if g.over }}">{{ g.speed|n }} <small>km/h</small></div>
       <dl>
         <dt>Čas</dt><dd>{{ g.ts_local|czdt }}</dd>
         {% if g.members|length > 1 %}<dt>Měření</dt><dd>{{ g.members|length }} kamery ({{ 'preferovaná ' ~ s.prefer_camera if s.prefer_camera else 'průměr' }})</dd>{% endif %}

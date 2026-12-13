@@ -25,7 +25,11 @@ def aggregate(count: int, speeds: list, limit: float) -> dict:
     speeds = sorted(speeds)
     n = len(speeds)
     over = sum(1 for v in speeds if v > limit)
+    severe = sum(1 for v in speeds if v > limit + 10)
+    pct = lambda x: (x / n * 100) if n else None  # noqa: E731
     return {
+        "b_ok": n - over, "b_mild": over - severe, "b_bad": severe,             # pásma: ≤ limit, do +10, přes +10
+        "b_ok_pct": pct(n - over), "b_mild_pct": pct(over - severe), "b_bad_pct": pct(severe),
         "count": count,
         "measured": n,
         "avg": sum(speeds) / n if n else None,
@@ -38,8 +42,17 @@ def aggregate(count: int, speeds: list, limit: float) -> dict:
     }
 
 
+def _extremes(a: dict, items: list) -> dict:
+    """Doplní id nejrychlejšího a nejpomalejšího průjezdu (pro odkaz na detail)."""
+    measured = [g for g in items if g["speed"] is not None]
+    a["max_id"] = max(measured, key=lambda g: g["speed"])["id"] if measured else None
+    a["min_id"] = min(measured, key=lambda g: g["speed"])["id"] if measured else None
+    return a
+
+
 def summary(gs: list, s: dict) -> dict:
-    return aggregate(len(gs), [g["speed"] for g in gs if g["speed"] is not None], float(s["speed_limit"]))
+    a = aggregate(len(gs), [g["speed"] for g in gs if g["speed"] is not None], float(s["speed_limit"]))
+    return _extremes(a, gs)
 
 
 def key_for(period: str, g: dict):
@@ -71,7 +84,7 @@ def grouped(gs: list, s: dict, period: str) -> list:
         buckets.setdefault(key_for(period, g), []).append(g)
     out = []
     for k, items in buckets.items():
-        a = aggregate(len(items), [g["speed"] for g in items if g["speed"] is not None], limit)
+        a = _extremes(aggregate(len(items), [g["speed"] for g in items if g["speed"] is not None], limit), items)
         a["key"] = k
         a["label"] = label_for(period, k)
         out.append(a)

@@ -7,7 +7,7 @@ import secrets
 import tempfile
 import threading
 import zipfile
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from urllib.parse import urlencode
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
@@ -40,6 +40,9 @@ def fmt(v, digits=0):
 
 tpl.env.filters["n"] = fmt
 tpl.env.filters["czdt"] = lambda s: overlay.fmt_time(s) if s else ""
+tpl.env.filters["czshort"] = lambda s: f"{int(s[8:10])}. {int(s[5:7])}. {s[11:16]}" if s else ""
+tpl.env.filters["czdate"] = lambda s: f"{int(s[8:10])}. {int(s[5:7])}. {s[:4]}" if s else ""
+tpl.env.filters["thousands"] = lambda v: f"{v:,}".replace(",", "\u00a0") if isinstance(v, int) else v
 
 
 @app.on_event("startup")
@@ -146,30 +149,68 @@ def remove_files(row):
 
 
 # ---------- stránky ----------
+def _shift_month(d: date, months: int) -> date:
+    y, m = d.year, d.month + months
+    while m < 1:
+        y, m = y - 1, m + 12
+    while m > 12:
+        y, m = y + 1, m - 12
+    import calendar
+    return d.replace(year=y, month=m, day=min(d.day, calendar.monthrange(y, m)[1]))
+
+
+def compare(cur: dict, prev: dict) -> dict:
+    """Srovnání dvou souhrnů: změna počtu aut v % a průměrné rychlosti v km/h."""
+    out = {"prev_count": prev["count"], "count_pct": None, "avg_diff": None}
+    if prev["count"]:
+        out["count_pct"] = (cur["count"] - prev["count"]) / prev["count"] * 100
+    if cur["avg"] is not None and prev["avg"] is not None:
+        out["avg_diff"] = cur["avg"] - prev["avg"]
+    return out
+
+
 @app.get("/")
 def dashboard(request: Request):
     s = db.get_settings()
-    today = date.today()
+    now = datetime.now()
+    today = now.date()
+    now_s = now.strftime("%Y-%m-%d %H:%M:%S")
     t = today.isoformat()
-    week_from = (today - timedelta(days=today.weekday())).isoformat()
-    month_from = today.replace(day=1).isoformat()
-    last30 = (today - timedelta(days=29)).isoformat()
-    recent = groups.load({"date_from": min(last30, month_from), "date_to": t}, s)
-    between = lambda a, b: [g for g in recent if a <= g["ts_local"][:10] <= b]  # noqa: E731
-    kpis = {
-        "today": stats.summary(between(t, t), s),
-        "week": stats.summary(between(week_from, t), s),
-        "month": stats.summary(between(month_from, t), s),
-        "all": stats.summary(groups.load_slow_ok({}, s), s),
-    }
-    daily = stats.grouped(between(last30, t), s, "day")
-    hourly = stats.grouped(between(t, t), s, "hour")
+    week_from = today - timedelta(days=today.weekday())
+    month_from = today.replace(day=1)
+    prev_month_from = _shift_month(month_from, -1)
+    last30 = today - timedelta(days=29)
+    recent = groups.load({"date_from": min(last30, prev_month_from).isoformat(), "date_to": t}, s)
+
+    def span(a: datetime, b: datetime):
+        a_s, b_s = a.strftime("%Y-%m-%d %H:%M:%S"), b.strftime("%Y-%m-%d %H:%M:%S")
+        return [g for g in recent if a_s <= g["ts_local"] <= b_s]
+
+    day0 = datetime.combine(today, datetime.min.time())
+    wk0 = datetime.combine(week_from, datetime.min.time())
+    mo0 = datetime.combine(month_from, datetime.min.time())
+    periods = {}
+    for key, title, start, prev_start, prev_end, prev_label in [
+        ("today", "Dnes", day0, day0 - timedelta(days=7), now - timedelta(days=7),
+         f"minulý {['pondělí','úterý','středu','čtvrtek','pátek','sobotu','neděli'][today.weekday()]} do stejné hodiny"),
+        ("week", "Tento týden", wk0, wk0 - timedelta(days=7), now - timedelta(days=7), "minulý týden ve stejném bodě"),
+        ("month", "Tento měsíc", mo0, datetime.combine(prev_month_from, datetime.min.time()),
+         datetime.combine(_shift_month(today, -1), now.time()), "minulý měsíc ve stejném bodě"),
+    ]:
+        cur = stats.summary(span(start, now), s)
+        prev = stats.summary(span(prev_start, prev_end), s)
+        periods[key] = {"title": title, "a": cur, "cmp": compare(cur, prev), "prev_label": prev_label}
+
+    all_groups = groups.load_slow_ok({}, s)
+    total = stats.summary(all_groups, s)
+    first_day = all_groups[0]["ts_local"][:10] if all_groups else None
+    daily = stats.grouped([g for g in recent if g["ts_local"][:10] >= last30.isoformat()], s, "day")
+    hourly = stats.grouped(span(day0, now), s, "hour")
     latest = list(reversed(recent))[:12]
-    fastest = sorted([g for g in between(week_from, t) if g["speed"] is not None],
-                     key=lambda g: -g["speed"])[:5]
+    fastest = sorted([g for g in span(wk0, now) if g["speed"] is not None], key=lambda g: -g["speed"])[:5]
     return tpl.TemplateResponse("dashboard.html", ctx(
-        request, s=s, kpis=kpis, daily=daily, hourly=hourly, latest=latest, fastest=fastest,
-        week_from=week_from, today=t))
+        request, s=s, periods=periods, total=total, first_day=first_day, daily=daily, hourly=hourly,
+        latest=latest, fastest=fastest, now_hour=now.hour, today=t))
 
 
 @app.get("/passes")
@@ -207,8 +248,10 @@ def pass_detail(request: Request, pid: int):
     c = db.conn()
     prev = c.execute("SELECT id FROM passes WHERE id = group_id AND ts < ? ORDER BY ts DESC LIMIT 1", (g["ts"],)).fetchone()
     nxt = c.execute("SELECT id FROM passes WHERE id = group_id AND ts > ? ORDER BY ts ASC LIMIT 1", (g["ts"],)).fetchone()
+    expected = groups.cameras(s) or cameras_in_db()
+    missing = [cam for cam in expected if cam not in g["cameras"]] if len(expected) > 1 else []
     return tpl.TemplateResponse("detail.html", ctx(
-        request, s=s, g=g, prev=prev[0] if prev else None, next=nxt[0] if nxt else None))
+        request, s=s, g=g, missing=missing, prev=prev[0] if prev else None, next=nxt[0] if nxt else None))
 
 
 @app.post("/passes/{pid}")

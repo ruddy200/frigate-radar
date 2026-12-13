@@ -1,23 +1,66 @@
 {% extends "base.html" %}
-{% from "_macros.html" import kpi, photo_card %}
+{% from "_macros.html" import bands, delta, photo_card, speedlink with context %}
 {% block content %}
-<h1>Přehled</h1>
-<div class="grid g4">
-  {{ kpi("Dnes", kpis.today, s) }}
-  {{ kpi("Tento týden", kpis.week, s) }}
-  {{ kpi("Tento měsíc", kpis.month, s) }}
-  {{ kpi("Celkem", kpis.all, s) }}
+{% set td = periods.today %}
+
+<section class="today card">
+  <div class="today-head">
+    <h1>Dnes</h1>
+    <p class="muted">{{ today|czdate }}, průběžný stav</p>
+  </div>
+  <div class="today-grid">
+    <div class="today-count">
+      <div class="figure">{{ td.a.count|thousands }}</div>
+      <div class="figure-label">aut projelo</div>
+      <p class="cmp">
+        {% if td.cmp.count_pct is not none %}{{ delta(td.cmp.count_pct) }} oproti {{ td.prev_label }} ({{ td.cmp.prev_count }})
+        {% else %}<span class="muted">Na srovnání s minulým týdnem zatím nejsou data.</span>{% endif %}
+      </p>
+    </div>
+    <dl class="today-speeds">
+      <div><dt>průměrná rychlost</dt><dd>{{ td.a.avg|n }}<small> km/h</small> {{ delta(td.cmp.avg_diff, False) }}</dd></div>
+      <div><dt>85 % aut jede nejvýš</dt><dd>{{ td.a.p85|n }}<small> km/h</small></dd></div>
+      <div><dt>nejrychlejší</dt><dd class="{{ 'bad-t' if td.a.max and td.a.max > s.speed_limit + 10 }}">{% if td.a.max_id %}<a class="speedlink big-link" href="/passes/{{ td.a.max_id }}" title="Otevřít detail průjezdu">{{ td.a.max|n }}<small> km/h</small></a>{% else %}{{ td.a.max|n }}<small> km/h</small>{% endif %}</dd></div>
+    </dl>
+  </div>
+  {% if td.a.measured %}
+    {{ bands(td.a, s) }}
+  {% else %}
+    <p class="muted">Dnes zatím nikdo neprojel. Jakmile Frigate pošle první auto ze zóny „{{ s.zone }}“, objeví se tady.</p>
+  {% endif %}
+</section>
+
+<div class="grid g2">
+  {% for key in ['week', 'month'] %}{% set pr = periods[key] %}
+  <section class="card period">
+    <div class="period-head">
+      <h2>{{ pr.title }}</h2>
+      <span class="period-count">{{ pr.a.count|thousands }} <small>aut</small></span>
+    </div>
+    <p class="cmp">
+      {% if pr.cmp.count_pct is not none %}{{ delta(pr.cmp.count_pct) }} aut oproti {{ pr.prev_label }}{% if pr.cmp.avg_diff is not none %}, průměr {{ delta(pr.cmp.avg_diff, False) }}{% endif %}
+      {% else %}<span class="muted">Srovnání bude k dispozici, až bude měření běžet déle.</span>{% endif %}
+    </p>
+    {{ bands(pr.a, s, legend=False) }}
+    <dl class="period-stats">
+      <div><dt>průměr</dt><dd>{{ pr.a.avg|n }} km/h</dd></div>
+      <div><dt>85 % aut do</dt><dd>{{ pr.a.p85|n }} km/h</dd></div>
+      <div><dt>nad limitem</dt><dd>{{ pr.a.over_pct|n }} %</dd></div>
+      <div><dt>nejrychlejší</dt><dd>{{ speedlink(pr.a.max, pr.a.max_id) }}</dd></div>
+    </dl>
+  </section>
+  {% endfor %}
 </div>
 
 <div class="grid g2">
-  <div class="card"><h2>Posledních 30 dní</h2><div style="height:280px"><canvas id="daily"></canvas></div></div>
-  <div class="card"><h2>Dnes po hodinách</h2><div style="height:280px"><canvas id="hourly"></canvas></div></div>
+  <div class="card"><h2>Posledních 30 dní</h2><div class="chart"><canvas id="daily"></canvas></div></div>
+  <div class="card"><h2>Dnes po hodinách</h2><div class="chart"><canvas id="hourly"></canvas></div></div>
 </div>
 
 <div class="card">
-  <div class="toolbar"><h2 style="margin:0">Poslední průjezdy</h2><span class="spacer"></span><a href="/passes">Všechny →</a></div>
+  <div class="toolbar"><h2 style="margin:0">Poslední průjezdy</h2><span class="spacer"></span><a href="/passes">Všechny průjezdy</a></div>
   {% if latest %}<div class="photos">{% for p in latest %}{{ photo_card(p, s) }}{% endfor %}</div>
-  {% else %}<div class="empty">Zatím žádné průjezdy. Jakmile Frigate pošle první auto v zóně „{{ s.zone }}“, objeví se tady.</div>{% endif %}
+  {% else %}<div class="empty">Zatím žádné průjezdy. Jakmile Frigate pošle první auto ze zóny „{{ s.zone }}“, objeví se tady.</div>{% endif %}
 </div>
 
 {% if fastest %}
@@ -26,11 +69,15 @@
   <div class="photos">{% for p in fastest %}{{ photo_card(p, s) }}{% endfor %}</div>
 </div>
 {% endif %}
+
+{% if first_day %}
+<p class="total-line">Od {{ first_day|czdate }} radar zaznamenal {{ total.count|thousands }} aut. Průměrně jela {{ total.avg|n }} km/h, limit překročilo {{ total.over_pct|n }} % z nich.</p>
+{% endif %}
 {% endblock %}
 
 {% block scripts %}
 <script>
-const daily = {{ daily|tojson }}, hourly = {{ hourly|tojson }}, limit = {{ s.speed_limit|tojson }};
+const daily = {{ daily|tojson }}, hourly = {{ hourly|tojson }}.slice(0, {{ now_hour + 1 }});
 function combo(id, rows) {
   new Chart(document.getElementById(id), {
     data: {
@@ -38,7 +85,7 @@ function combo(id, rows) {
       datasets: [
         { type: 'bar', label: 'Počet aut', data: rows.map(r => r.count), backgroundColor: C.blue + 'aa', yAxisID: 'y' },
         { type: 'line', label: 'Průměr km/h', data: rows.map(r => r.avg), borderColor: C.orange, backgroundColor: C.orange, yAxisID: 'y1', tension: .3, spanGaps: true },
-        { type: 'line', label: '85. percentil', data: rows.map(r => r.p85), borderColor: C.red, backgroundColor: C.red, borderDash: [5, 4], yAxisID: 'y1', tension: .3, spanGaps: true },
+        { type: 'line', label: '85 % aut do', data: rows.map(r => r.p85), borderColor: C.red, backgroundColor: C.red, borderDash: [5, 4], yAxisID: 'y1', tension: .3, spanGaps: true },
       ]
     },
     options: { scales: { y: { beginAtZero: true, title: { display: true, text: 'aut' } },

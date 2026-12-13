@@ -13,7 +13,7 @@
 <h1>Nastavení</h1>
 {% if saved %}<div class="notice">Uloženo.{% if reprocess >= 0 %} GDPR verze se přepočítávají ({{ reprocess }} fotek) na pozadí.{% endif %}</div>{% endif %}
 
-<div class="grid g2" style="grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); align-items: start">
+<div class="detail-layout settings-layout">
 <form class="settings card" method="post" action="/settings" id="sf">
   <input type="hidden" name="_form" value="1">
 

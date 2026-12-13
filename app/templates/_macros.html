@@ -1,27 +1,59 @@
+{# Rychlost jako odkaz na detail průjezdu (nejrychlejší / nejpomalejší) #}
+{% macro speedlink(v, pid) -%}
+{%- if pid and v is not none -%}<a class="speedlink" href="/passes/{{ pid }}" title="Otevřít detail průjezdu">{{ v|n }} km/h</a>
+{%- else -%}{{ v|n }} km/h{%- endif -%}
+{%- endmacro %}
+
+{# Pás rozložení rychlostí vůči limitu: pod limitem / do +10 / přes +10 km/h #}
+{% macro bands(a, s, legend=True) %}
+{% if a.measured %}
+<div class="bands" role="img" aria-label="Pod limitem {{ a.b_ok_pct|n }} %, do +10 km/h {{ a.b_mild_pct|n }} %, přes +10 km/h {{ a.b_bad_pct|n }} %">
+  {% if a.b_ok %}<span class="ok" style="flex-grow: {{ a.b_ok }}"></span>{% endif %}
+  {% if a.b_mild %}<span class="mild" style="flex-grow: {{ a.b_mild }}"></span>{% endif %}
+  {% if a.b_bad %}<span class="bad" style="flex-grow: {{ a.b_bad }}"></span>{% endif %}
+</div>
+{% if legend %}
+<ul class="bands-legend">
+  <li><i class="ok"></i>do {{ s.speed_limit }} km/h <b>{{ a.b_ok_pct|n }} %</b></li>
+  <li><i class="mild"></i>o 1–10 km/h víc <b>{{ a.b_mild_pct|n }} %</b></li>
+  <li><i class="bad"></i>o víc než 10 km/h <b>{{ a.b_bad_pct|n }} %</b></li>
+</ul>
+{% endif %}
+{% endif %}
+{% endmacro %}
+
+{% macro delta(c, unit_pct=True) %}
+{%- if c is not none -%}
+<span class="delta {{ 'up' if c|round > 0 else 'down' if c|round < 0 else 'same' }}" title="{{ 'víc' if c > 0 else 'méně' }}">{{ (c|abs)|n }}{{ ' %' if unit_pct else ' km/h' }}</span>
+{%- endif -%}
+{% endmacro %}
+
 {% macro kpi(title, a, s) %}
 <div class="card kpi">
-  <div class="title">{{ title }}</div>
-  <div class="big">{{ a.count }} <small>aut</small></div>
+  <h3 class="kpi-title">{{ title }}</h3>
+  <div class="big">{{ a.count|thousands }} <small>aut</small></div>
+  {{ bands(a, s, legend=False) }}
   <dl>
-    <dt>Průměr</dt><dd>{{ a.avg|n }} km/h</dd>
-    <dt>85. percentil</dt><dd>{{ a.p85|n }} km/h</dd>
-    <dt>Nejvyšší</dt><dd>{{ a.max|n }} km/h</dd>
-    <dt>Nejnižší</dt><dd>{{ a.min|n }} km/h</dd>
+    <dt>Průměrná rychlost</dt><dd>{{ a.avg|n }} km/h</dd>
+    <dt>85 % aut jede nejvýš</dt><dd>{{ a.p85|n }} km/h</dd>
+    <dt>Nejrychlejší</dt><dd>{{ speedlink(a.max, a.max_id) }}</dd>
+    <dt>Nejpomalejší</dt><dd>{{ speedlink(a.min, a.min_id) }}</dd>
     <dt>Nad limitem</dt><dd>{{ a.over }} ({{ a.over_pct|n }} %)</dd>
   </dl>
 </div>
 {% endmacro %}
 
 {% macro photo_card(p, s) %}
+{% set diff = ((p.speed - s.speed_limit)|round) if p.speed is not none else none %}
 <a class="ph {{ 'excl' if p.excluded }}" href="/passes/{{ p.id }}">
   <div class="img" {% if p.photo_id %}style="background-image:url('/thumb/{{ p.photo_id }}.jpg')"{% endif %}>
     {% if p.excluded %}<span class="badge ex">vyřazeno</span>
-    {% elif p.over %}<span class="badge over">nad limitem</span>{% endif %}
-    {% if p.cameras and p.cameras|unique|list|length > 1 %}<span class="badge cams" title="{{ p.cameras|join(' + ') }}">📷×{{ p.cameras|unique|list|length }}</span>{% endif %}
+    {% elif diff is not none and diff > 0 %}<span class="badge {{ 'bad' if diff > 10 else 'mild' }}">+{{ diff|n }} km/h</span>{% endif %}
+    {% if multi_cam and p.cameras %}{% set uc = p.cameras|unique|list %}<span class="badge cams {{ 'both' if uc|length > 1 }}" title="{{ uc|join(' + ') }}">{{ 'obě kamery' if uc|length > 1 else uc[0] }}</span>{% endif %}
   </div>
   <div class="meta">
-    <span class="sp {{ 'over-t' if p.over }}">{{ p.speed|n }} km/h</span>
-    <span class="muted">{{ p.ts_local[5:16]|replace('-', '.') }} · {{ p.direction_label }}</span>
+    <span class="sp {{ 'bad-t' if diff is not none and diff > 10 else 'mild-t' if diff is not none and diff > 0 }}">{{ p.speed|n }}<small> km/h</small></span>
+    <span class="muted">{{ p.ts_local|czshort }}<br>{{ p.direction_label }}</span>
   </div>
 </a>
 {% endmacro %}
@@ -51,6 +83,6 @@
   <label class="chk"><input type="checkbox" name="include_excluded" value="1" {{ 'checked' if f.include_excluded }}> i vyřazené</label>
   {{ extra|safe }}
   <button type="submit">Filtrovat</button>
-  <a class="btn secondary" href="?">Zrušit</a>
+  <a class="btn secondary" href="?">Zrušit filtr</a>
 </form>
 {% endmacro %}

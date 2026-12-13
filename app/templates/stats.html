@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import filters, kpi %}
+{% from "_macros.html" import filters, kpi, bands, speedlink %}
 {% block title %}Statistiky{% endblock %}
 {% block content %}
 <h1>Statistiky</h1>
@@ -22,9 +22,19 @@
 </div>
 
 <div class="grid g4">
-  {{ kpi("Vybrané období", summary, s) }}
   <div class="card kpi">
-    <div class="title">Rozložení</div>
+    <h3 class="kpi-title">Vybrané období</h3>
+    <div class="big">{{ summary.count|thousands }} <small>aut</small></div>
+    {{ bands(summary, s) }}
+    <dl style="margin-top:10px">
+      <dt>Průměrná rychlost</dt><dd>{{ summary.avg|n }} km/h</dd>
+      <dt>85 % aut jede nejvýš</dt><dd>{{ summary.p85|n }} km/h</dd>
+      <dt>Nejrychlejší</dt><dd>{{ speedlink(summary.max, summary.max_id) }}</dd>
+      <dt>Nejpomalejší</dt><dd>{{ speedlink(summary.min, summary.min_id) }}</dd>
+    </dl>
+  </div>
+  <div class="card kpi">
+    <h3 class="kpi-title">Rozložení</h3>
     <dl style="margin-top:8px">
       <dt>Medián</dt><dd>{{ summary.median|n }} km/h</dd>
       <dt>Změřeno rychlostí</dt><dd>{{ summary.measured }} / {{ summary.count }}</dd>
@@ -49,11 +59,12 @@
 <div class="card">
   <h2>Tabulka – {{ periods[period][0]|lower }}</h2>
   <div class="table-wrap"><table>
-    <thead><tr><th>{{ periods[period][0] }}</th><th>Aut</th><th>Průměr</th><th>Medián</th><th>85. perc.</th><th>Min</th><th>Max</th><th>Nad limitem</th><th></th></tr></thead>
+    <thead><tr><th>{{ periods[period][0] }}</th><th>Aut</th><th>Průměr</th><th>Medián</th><th>85 % do</th><th>Min</th><th>Max</th><th>Nad limitem</th><th></th></tr></thead>
     <tbody>
     {% for a in rows|reverse %}
       <tr><td>{{ a.label }}</td><td>{{ a.count }}</td><td>{{ a.avg|n(1) }}</td><td>{{ a.median|n(1) }}</td><td>{{ a.p85|n(1) }}</td>
-          <td>{{ a.min|n(1) }}</td><td>{{ a.max|n(1) }}</td><td>{{ a.over }} ({{ a.over_pct|n }} %)</td>
+          <td>{% if a.min_id %}<a class="speedlink" href="/passes/{{ a.min_id }}">{{ a.min|n(1) }}</a>{% else %}{{ a.min|n(1) }}{% endif %}</td>
+          <td>{% if a.max_id %}<a class="speedlink" href="/passes/{{ a.max_id }}">{{ a.max|n(1) }}</a>{% else %}{{ a.max|n(1) }}{% endif %}</td><td>{{ a.over }} ({{ a.over_pct|n }} %)</td>
           <td>{% if period == 'day' %}<a href="/passes?date_from={{ a.key }}&date_to={{ a.key }}">průjezdy →</a>{% endif %}</td></tr>
     {% else %}<tr><td colspan="9" class="empty">Žádná data</td></tr>{% endfor %}
     </tbody>
@@ -76,7 +87,7 @@ function combo(id, data) {
     data: { labels: data.map(r => r.label), datasets: [
       { type: 'bar', label: 'Počet aut', data: data.map(r => r.count), backgroundColor: C.blue + 'aa', yAxisID: 'y' },
       { type: 'line', label: 'Průměr', data: data.map(r => r.avg), borderColor: C.orange, backgroundColor: C.orange, yAxisID: 'y1', tension: .3, spanGaps: true },
-      { type: 'line', label: '85. percentil', data: data.map(r => r.p85), borderColor: C.red, backgroundColor: C.red, borderDash: [5, 4], yAxisID: 'y1', tension: .3, spanGaps: true },
+      { type: 'line', label: '85 % aut do', data: data.map(r => r.p85), borderColor: C.red, backgroundColor: C.red, borderDash: [5, 4], yAxisID: 'y1', tension: .3, spanGaps: true },
       { type: 'line', label: 'Max', data: data.map(r => r.max), borderColor: C.gray, backgroundColor: C.gray, pointStyle: 'triangle', showLine: false, yAxisID: 'y1' },
     ]},
     options: { scales: { y: { beginAtZero: true, title: { display: true, text: 'aut' } },
