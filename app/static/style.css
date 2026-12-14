@@ -178,3 +178,23 @@ canvas { max-height: 320px; }
 .speedlink { color: inherit; text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 35%, transparent); text-underline-offset: 3px; }
 .speedlink:hover { text-decoration-color: currentColor; }
 .speedlink.big-link { text-decoration-thickness: 2px; }
+
+/* přepínač zobrazení a tabulka průjezdů */
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.seg a { padding: 6px 12px; color: var(--muted); font-weight: 600; }
+.seg a.on { background: var(--accent); color: #fff; }
+.seg a:hover { text-decoration: none; }
+.pass-table { padding: 0; }
+.pass-table table { font-size: 14px; }
+.pass-table tbody tr { cursor: pointer; }
+.pass-table tbody tr:hover { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.pass-table tr.excl { opacity: .5; }
+.pass-table td a { color: inherit; }
+.pass-table .sec { color: var(--muted); font-size: 12px; }
+.pass-table .res { font-weight: 800; }
+.delta-cell { color: var(--muted); }
+.delta-cell.big { color: var(--mild); font-weight: 600; }
+.cal-dl { display: grid; grid-template-columns: 1fr auto; gap: 3px 12px; margin: 0; font-size: 14px; }
+.cal-dl dt { color: var(--muted); } .cal-dl dd { margin: 0; text-align: right; }
+button[disabled] { opacity: .5; cursor: not-allowed; }
+.pass-table th:nth-child(2), .pass-table td:nth-child(2), .pass-table th:nth-child(3), .pass-table td:nth-child(3) { text-align: left; }

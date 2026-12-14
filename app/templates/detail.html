@@ -17,6 +17,7 @@
           <b>📷 {{ m.camera }}</b>
           <span class="muted">{{ m.ts_local[11:19] }}</span>
           <span class="{{ 'over-t' if m.speed and m.speed > s.speed_limit }}">{{ m.speed|n }} km/h</span>
+          {% if m.delta_ref is not none %}<span class="badge {{ 'mild' if m.delta_ref|abs > 5 else '' }}" title="Rozdíl proti referenční kameře {{ ref }}">Δ {{ '+' if m.delta_ref > 0 }}{{ m.delta_ref|n }} km/h vs {{ ref }}</span>{% endif %}
           {% if m.excluded %}<span class="badge ex">vyřazeno</span>{% endif %}
         </div>
         {% if m.photo %}

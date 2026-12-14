@@ -96,6 +96,31 @@
       </div>
     </div>
   </div>
+  {% if cal_ref %}
+  <div class="card" id="kalibrace">
+    <h2>Srovnání kamer</h2>
+    <p class="muted" style="margin-top:0;font-size:14px">Referenční kamera <b>{{ cal_ref }}</b> (ověřená GPS jízdou). Ze spárovaných průjezdů za posledních {{ cal_days }} dní radar spočítá, o kolik ostatní kamery ujíždějí.</p>
+    {% for r in cal_report %}
+      <h3 style="margin:14px 0 6px;font-size:15px">{{ r.camera }} <span class="muted" style="font-weight:400">· {{ r.n }} spárovaných průjezdů</span></h3>
+      <dl class="cal-dl">
+        <dt>Typický rozdíl proti {{ cal_ref }}</dt><dd>{{ '+' if r.delta > 0 }}{{ r.delta|n(1) }} km/h</dd>
+        {% for d, v in r.by_dir.items() %}<dt>{{ s.dir_l2r if d == 'L2R' else s.dir_r2l }} ({{ v.n }}×)</dt><dd>poměr {{ '%.3f'|format(v.ratio) }}</dd>{% endfor %}
+        <dt>Současný koeficient</dt><dd>{{ r.current }}</dd>
+        <dt>Navržený koeficient</dt><dd><b>{{ r.suggested }}</b></dd>
+      </dl>
+      {% if r.dir_warning %}<p class="mild-t" style="font-size:13px;margin:6px 0">Směry se liší o víc než 10 %. Zóna na {{ r.camera }} nejspíš neleží v rovině silnice (body na plotu místo na okraji vozovky) – nejdřív oprav body zóny, pak kalibruj.</p>{% endif %}
+      <p class="muted" style="font-size:13px;margin:6px 0">Lepší je opravit to přímo ve Frigate: Line A a Line C zóny <code>silnice</code> na {{ r.camera }} vynásob <b>{{ '%.3f'|format(r.ratio) }}</b>. Nebo použij koeficient tady (platí zpětně jen v radaru):</p>
+      <form method="post" action="/settings/apply-calibration" class="toolbar" style="margin:0">
+        <input type="hidden" name="camera" value="{{ r.camera }}">
+        <input type="hidden" name="value" value="{{ r.suggested }}">
+        <button class="secondary" type="submit" {{ 'disabled' if r.n < 3 }}>Použít {{ r.suggested }} pro {{ r.camera }}</button>
+        {% if r.n < 3 %}<span class="muted" style="font-size:13px">potřeba aspoň 3 spárované průjezdy</span>{% endif %}
+      </form>
+    {% else %}
+      <p class="muted">Zatím žádné spárované průjezdy z více kamer.</p>
+    {% endfor %}
+  </div>
+  {% endif %}
   <div class="card">
     <h2>GDPR verze</h2>
     <form method="post" action="/settings/reprocess"><button class="secondary" type="submit">Přepočítat anonymizaci všech fotek</button></form>

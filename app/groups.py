@@ -228,3 +228,53 @@ def get(pid: int, s: dict):
 
 def default_range(days=29):
     return (date.today() - timedelta(days=days)).isoformat(), date.today().isoformat()
+
+
+# ---------- srovnání kamer / kalibrace ----------
+def ref_camera(s: dict, known: list = None):
+    """Referenční kamera (ověřená GPS): preferovaná, jinak první v nastavení, jinak první v datech."""
+    if (s.get("prefer_camera") or "").strip():
+        return s["prefer_camera"].strip()
+    cams = cameras(s) or known or []
+    return cams[0] if cams else None
+
+
+def per_camera(g: dict) -> dict:
+    """{kamera: kalibrovaná rychlost} pro nevyřazená měření skupiny."""
+    return {m["camera"]: m["speed"] for m in g["members"] if not m["excluded"] and m["speed"] is not None}
+
+
+def calibration_report(gs: list, s: dict, ref: str) -> list:
+    """Pro každou ne-referenční kameru: kolik spárovaných průjezdů, medián poměru ref/kamera
+    (celkem i po směrech) a navržený koeficient = současný × medián."""
+    from statistics import median
+    pairs: dict = {}
+    for g in gs:
+        sp = per_camera(g)
+        if ref not in sp or len(sp) < 2:
+            continue
+        for cam, v in sp.items():
+            if cam == ref or not v:
+                continue
+            pairs.setdefault(cam, []).append((g["direction"], sp[ref] / v, v - sp[ref]))
+    configured = cameras(s)
+    out = []
+    for cam, items in sorted(pairs.items()):
+        if configured and cam not in configured:
+            continue
+        ratios = [r for _, r, _ in items]
+        by_dir = {}
+        for d in ("L2R", "R2L"):
+            rs = [r for dd, r, _ in items if dd == d]
+            if rs:
+                by_dir[d] = {"n": len(rs), "ratio": median(rs)}
+        ratio = median(ratios)
+        cur = cal_for(cam, s)
+        out.append({
+            "camera": cam, "n": len(items), "ratio": ratio,
+            "delta": median([dlt for _, _, dlt in items]),   # medián rozdílu kamera − ref (km/h)
+            "by_dir": by_dir, "current": cur, "suggested": round(cur * ratio, 3),
+            # rozdíl mezi směry > 10 % = zóna pravděpodobně neleží v rovině silnice
+            "dir_warning": len(by_dir) == 2 and abs(by_dir["L2R"]["ratio"] - by_dir["R2L"]["ratio"]) > 0.1 * ratio,
+        })
+    return out

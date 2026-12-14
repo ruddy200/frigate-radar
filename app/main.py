@@ -243,13 +243,20 @@ def passes(request: Request, page: int = 1):
         gs.sort(key=lambda g: (nospeed(g), g["speed"] or 0))
     else:
         gs.sort(key=lambda g: -g["ts"])
+    view = "table" if request.query_params.get("view") == "table" else "grid"
+    size = 100 if view == "table" else PAGE_SIZE
     total = len(gs)
     page = max(1, page)
-    pages = max(1, -(-total // PAGE_SIZE))
-    items = gs[(page - 1) * PAGE_SIZE: page * PAGE_SIZE]
+    pages = max(1, -(-total // size))
+    items = gs[(page - 1) * size: page * size]
+    cams = groups.cameras(s) or cameras_in_db()
+    ref = groups.ref_camera(s, cams)
+    for g in items:
+        g["per_cam"] = groups.per_camera(g)
     return tpl.TemplateResponse("passes.html", ctx(
-        request, s=s, f=f, sort=sort, items=items, total=total,
-        page=page, pages=pages, qs=qs(f, sort=sort), labels=labels_in_db(), cameras=cameras_in_db(),
+        request, s=s, f=f, sort=sort, view=view, items=items, total=total,
+        page=page, pages=pages, qs=qs(f, sort=sort, view=view if view == "table" else ""),
+        labels=labels_in_db(), cameras=cams, ref=ref, other_cams=[c for c in cams if c != ref],
         summary=summary))
 
 
@@ -262,10 +269,14 @@ def pass_detail(request: Request, pid: int):
     c = db.conn()
     prev = c.execute("SELECT id FROM passes WHERE id = group_id AND ts < ? ORDER BY ts DESC LIMIT 1", (g["ts"],)).fetchone()
     nxt = c.execute("SELECT id FROM passes WHERE id = group_id AND ts > ? ORDER BY ts ASC LIMIT 1", (g["ts"],)).fetchone()
+    ref = groups.ref_camera(s, cameras_in_db())
+    pc = groups.per_camera(g)
+    for m in g["members"]:
+        m["delta_ref"] = (m["speed"] - pc[ref]) if (m["camera"] != ref and ref in pc and m["speed"] is not None) else None
     expected = groups.cameras(s) or cameras_in_db()
     missing = [cam for cam in expected if cam not in g["cameras"]] if len(expected) > 1 else []
     return tpl.TemplateResponse("detail.html", ctx(
-        request, s=s, g=g, missing=missing, prev=prev[0] if prev else None, next=nxt[0] if nxt else None))
+        request, s=s, g=g, missing=missing, ref=ref, prev=prev[0] if prev else None, next=nxt[0] if nxt else None))
 
 
 @app.post("/passes/{pid}")
@@ -580,8 +591,16 @@ def parse_settings_form(form: dict, current: dict, partial=False) -> dict:
 
 @app.get("/settings")
 def settings_page(request: Request, saved: int = 0, reprocess: int = -1):
+    s = db.get_settings()
+    cams = cameras_in_db()
+    ref = groups.ref_camera(s, cams)
+    days = int(request.query_params.get("cal_days", 30))
+    report = []
+    if ref and len(cams) > 1:
+        frm, to = groups.default_range(days - 1)
+        report = groups.calibration_report(groups.load({"date_from": frm, "date_to": to}, s), s, ref)
     return tpl.TemplateResponse("settings.html", ctx(
-        request, positions=POSITIONS, anon_modes=ANON_MODES, saved=saved,
+        request, s=s, cal_report=report, cal_ref=ref, cal_days=days, positions=POSITIONS, anon_modes=ANON_MODES, saved=saved,
         model_ok=anonymize.detector.available, queue=anonymize.queue_size(), reprocess=reprocess, has_custom=os.path.exists(db.SIGN_PATH),
         env={"MQTT_HOST": os.environ.get("MQTT_HOST", "mosquitto"),
              "FRIGATE_URL": os.environ.get("FRIGATE_URL", "http://frigate:5000"),
@@ -600,6 +619,22 @@ async def settings_save(request: Request):
     if any(k in new and new[k] != s[k] for k in ANON_KEYS):
         anonymize.reprocess_all()   # změna anonymizace -> přepočítat GDPR verze
     return RedirectResponse("/settings?saved=1", 303)
+
+
+@app.post("/settings/apply-calibration")
+async def apply_calibration(request: Request):
+    """Uloží navržený koeficient kamery do 'Kalibrace kamer'."""
+    form = await request.form()
+    cam, val = (form.get("camera") or "").strip(), (form.get("value") or "").strip()
+    s = db.get_settings()
+    cal = groups.parse_cal(s.get("cam_calibration", ""))
+    try:
+        cal[cam] = round(float(val.replace(",", ".")), 3)
+    except ValueError:
+        raise HTTPException(400, "Neplatná hodnota")
+    db.save_settings({"cam_calibration": ", ".join(f"{k}={v}" for k, v in cal.items())})
+    groups.bump()
+    return RedirectResponse("/settings?saved=1#kalibrace", 303)
 
 
 @app.post("/settings/reprocess")
