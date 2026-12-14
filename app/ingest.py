@@ -158,6 +158,8 @@ class Ingestor:
             del self.max_seen[k]
 
     def fetch_snapshot(self, eid: str, ts: float, crop: bool):
+        anonymize.low_priority(int(os.environ.get("RADAR_NICE", "10")))
+        time.sleep(3)   # nechat Frigate dokončit událost, ať se nepereme o procesor ve stejnou chvíli
         day = datetime.fromtimestamp(ts, TZ).strftime("%Y/%m/%d")
         rel = f"{day}/{eid}.jpg"
         path = os.path.join(db.SNAP_DIR, rel)
@@ -327,6 +329,7 @@ def recompute_radar(force: bool = False) -> int:
 
 def zone_watch_loop():
     """Po startu a pak každých 10 minut: doplnit dráhy a při změně zóny ve Frigate přepočítat radar."""
+    anonymize.low_priority(int(os.environ.get("RADAR_NICE", "10")))
     time.sleep(15)
     backfill_paths()
     while True:

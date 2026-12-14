@@ -284,6 +284,7 @@ def pass_detail(request: Request, pid: int):
     g = get_group(pid, s)
     for m in g["members"]:
         m["direction_label"] = {"L2R": s["dir_l2r"], "R2L": s["dir_r2l"]}.get(m["direction"], "")
+        m["links"] = groups.recording_links(m, s)
     c = db.conn()
     prev = c.execute("SELECT id FROM passes WHERE id = group_id AND ts < ? ORDER BY ts DESC LIMIT 1", (g["ts"],)).fetchone()
     nxt = c.execute("SELECT id FROM passes WHERE id = group_id AND ts > ? ORDER BY ts ASC LIMIT 1", (g["ts"],)).fetchone()

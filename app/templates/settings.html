@@ -31,6 +31,9 @@
     {% call row('Kamery', 'Oddělené čárkou, např. cam2hq, cam1hq. Prázdné = všechny kamery.') %}<input name="camera" value="{{ s.camera }}" placeholder="cam2hq, cam1hq" style="width:100%">{% endcall %}
     {% call row('Zóna s měřením rychlosti', 'Stejný název zóny na všech kamerách.') %}<input name="zone" value="{{ s.zone }}">{% endcall %}
     {% call row('Typy objektů', 'Oddělené čárkou (Frigate labely).') %}<input name="labels" value="{{ s.labels }}" style="width:100%">{% endcall %}
+    {% call row('Adresa Frigate pro odkazy', 'Jak otevíráš Frigate v prohlížeči, např. https://frigate.ruddy.cz. Prázdné = v detailu průjezdu nebudou odkazy na video.') %}<input name="frigate_public_url" value="{{ s.frigate_public_url }}" placeholder="https://frigate.ruddy.cz" style="width:100%">{% endcall %}
+    {% call row('Kamery se záznamem', 'Kamera s nepřetržitým záznamem pro každou měřicí kameru. Prázdné = automaticky (cam2hq → cam2lq).') %}<input name="recording_cameras" value="{{ s.recording_cameras }}" placeholder="cam2hq=cam2lq, cam1hq=cam1lq" style="width:100%">{% endcall %}
+    {% call row('Délka klipu (s)', 'Před začátkem a po konci průjezdu.') %}<input type="number" name="clip_before" value="{{ s.clip_before }}" min="0" max="60"> před, <input type="number" name="clip_after" value="{{ s.clip_after }}" min="0" max="60"> po{% endcall %}
     {% call row('Fotky') %}{{ chk('snapshot_crop', 'stahovat jen výřez auta (crop)') }}{% endcall %}
     {% call row('Mazat fotky po (dnech)', '0 = nemazat. Záznamy a statistiky zůstávají.') %}<input type="number" name="photo_retention_days" value="{{ s.photo_retention_days }}" min="0">{% endcall %}
     <p class="muted" style="font-size:13px;margin:4px 0 0">Připojení: MQTT <code>{{ env.MQTT_HOST }}</code>, Frigate <code>{{ env.FRIGATE_URL }}</code>, TZ <code>{{ env.TZ }}</code> (mění se v docker-compose).</p>

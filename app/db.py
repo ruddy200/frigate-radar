@@ -60,6 +60,11 @@ DEFAULTS = {
     "speed_source": "frigate",          # výchozí pro kamery, které nejsou v seznamu níže
     "speed_source_cam": "",             # 'cam2hq=frigate, cam1hq=radar'
     "radar_scale": "",                  # 'cam1hq=76.7' – km/h na 1 šířku obrazu za sekundu (kalibrace radaru)
+    # odkazy na záznam ve Frigate
+    "frigate_public_url": "",           # 'https://frigate.ruddy.cz' – adresa Frigate pro prohlížeč (prázdné = bez odkazů)
+    "recording_cameras": "",            # 'cam2hq=cam2lq, cam1hq=cam1lq' – kamera s nepřetržitým záznamem
+    "clip_before": 5,                   # s před začátkem průjezdu
+    "clip_after": 3,                    # s po konci průjezdu
     "min_speed": 5,                     # mimo rozsah => automaticky vyřazeno
     "max_speed": 150,
     "dir_l2r": "→ doprava",

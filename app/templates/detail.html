@@ -52,6 +52,13 @@
             <small class="muted">{% if m.radar_raw %}{{ '%.3f'|format(m.radar_raw) }} š/s × {{ m.radar_k or '?' }}{% if m.radar_n %} · {{ m.radar_n }} bodů{% endif %}{% else %}bez dráhy{% endif %}</small>
           </div>
         </div>
+        {% if m.links %}
+        <div class="toolbar rec-links" style="margin:10px 0 0">
+          <a class="btn" href="{{ m.links.clip }}" target="_blank" rel="noopener" title="Klip z nepřetržitého záznamu {{ m.links.camera }}: {{ s.clip_before }} s před až {{ s.clip_after }} s po průjezdu">▶ Video</a>
+          <a class="btn secondary" href="{{ m.links.review }}" target="_blank" rel="noopener">Otevřít ve Frigate</a>
+          <a class="btn secondary" href="{{ m.links.explore }}" target="_blank" rel="noopener">Objekt ve Frigate</a>
+        </div>
+        {% endif %}
         <details class="calib">
           <summary>Kalibrovat podle skutečné rychlosti</summary>
           <form method="post" action="/passes/{{ m.id }}/calibrate" class="toolbar" style="margin:8px 0 0">

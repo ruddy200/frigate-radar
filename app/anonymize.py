@@ -168,7 +168,17 @@ def enqueue(pid: int):
     _q.put(pid)
 
 
+def low_priority(n: int = 10):
+    """Sníží prioritu aktuálního vlákna (Linux: nice platí pro vlákno a dědí ho vlákna, která vytvoří –
+    i výpočetní vlákna ONNX). Frigate a go2rtc pak mají přednost a živý obraz se netrhá."""
+    try:
+        os.setpriority(os.PRIO_PROCESS, threading.get_native_id(), n)
+    except (AttributeError, OSError):
+        pass
+
+
 def worker():
+    low_priority(int(os.environ.get("RADAR_NICE", "10")))
     if not detector.available:
         log.warning("Model %s nenalezen – anonymizace osob nebude fungovat", MODEL_PATH)
     while True:

@@ -83,6 +83,31 @@ def source_for(camera: str, s: dict) -> str:
     return src if src in ("frigate", "radar") else "frigate"
 
 
+def recording_links(m: dict, s: dict) -> dict:
+    """Odkazy na záznam průjezdu ve Frigate (klip mp4, časová osa Review, detail objektu v Explore)."""
+    import json as _json
+    from urllib.parse import quote
+    base = (s.get("frigate_public_url") or "").strip().rstrip("/")
+    if not base:
+        return {}
+    rec_map = {}
+    for part in re.split(r"[,;\n]+", s.get("recording_cameras") or ""):
+        if "=" in part:
+            k, v = part.split("=", 1)
+            rec_map[k.strip()] = v.strip()
+    cam = m["camera"]
+    rec_cam = rec_map.get(cam) or (cam[:-2] + "lq" if cam.endswith("hq") else cam)
+    start = int(m["ts"] - float(s.get("clip_before") or 5))
+    end = int((m.get("ts_end") or m["ts"]) + float(s.get("clip_after") or 3))
+    rec = _json.dumps({"camera": rec_cam, "startTime": start, "severity": "alert"}, separators=(",", ":"))
+    return {
+        "camera": rec_cam,
+        "clip": f"{base}/api/{rec_cam}/start/{start}/end/{end}/clip.mp4",
+        "review": f"{base}/review?recording={quote(rec)}",
+        "explore": f"{base}/explore?event_id={quote(m['event_id'])}",
+    }
+
+
 def cameras(s: dict) -> list:
     return [c.strip() for c in (s.get("camera") or "").split(",") if c.strip()]
 
