@@ -626,6 +626,7 @@ def settings_page(request: Request, saved: int = 0, reprocess: int = -1):
         request, s=s, cal_report=report, radar_report=radar_rep, cal_ref=ref, cal_days=days,
         disk=storage.get(int(s.get("photo_retention_days") or 0), fresh=request.query_params.get("disk") == "fresh"),
         cleared=request.query_params.get("cleared"), recomputed=request.query_params.get("recomputed"),
+        wiped=request.query_params.get("wiped"),
         zone_ranges=__import__("app.ingest", fromlist=["zone_ranges"]).zone_ranges(), positions=POSITIONS, anon_modes=ANON_MODES, saved=saved,
         model_ok=anonymize.detector.available, queue=anonymize.queue_size(), reprocess=reprocess, has_custom=os.path.exists(db.SIGN_PATH),
         env={"MQTT_HOST": os.environ.get("MQTT_HOST", "mosquitto"),
@@ -669,6 +670,72 @@ def settings_recompute_radar():
     from .ingest import recompute_radar
     n = recompute_radar(force=True)
     return RedirectResponse(f"/settings?saved=1&recomputed={n}#radar", 303)
+
+
+# ---------- nebezpečná zóna: mazání dat ----------
+def _wipe_selection(q) -> tuple:
+    """Vrátí (popis, seznam řádků k smazání). Maže se po celých průjezdech (skupinách)."""
+    import time as _t
+    mode = q.get("mode")
+    c = db.conn()
+    if mode == "hours":
+        n = max(1, int(float(q.get("n") or 1)))
+        where, params, label = "ts >= ?", [_t.time() - n * 3600], f"posledních {n} h"
+    elif mode == "days":
+        n = max(1, int(float(q.get("n") or 1)))
+        where, params, label = "ts >= ?", [_t.time() - n * 86400], f"posledních {n} dní"
+    elif mode == "range":
+        frm, to = q.get("from") or "0000-01-01", q.get("to") or "9999-12-31"
+        where, params, label = "ts_local >= ? AND ts_local < date(?, '+1 day')", [frm, to], f"od {frm} do {to}"
+    elif mode == "all":
+        where, params, label = "1 = 1", [], "všechna data"
+    else:
+        raise HTTPException(400, "Neznámý způsob mazání")
+    gids = [r[0] for r in c.execute(f"SELECT DISTINCT group_id FROM passes WHERE id = group_id AND {where}", params)]
+    rows = []
+    for i in range(0, len(gids), 500):
+        chunk = gids[i:i + 500]
+        rows += c.execute(f"SELECT id, photo, ts_local FROM passes WHERE group_id IN ({','.join('?' * len(chunk))})", chunk).fetchall()
+    return label, gids, rows
+
+
+@app.get("/settings/wipe")
+def wipe_preview(request: Request):
+    label, gids, rows = _wipe_selection(request.query_params)
+    size = 0
+    for r in rows:
+        for p in ([os.path.join(db.SNAP_DIR, r["photo"]), os.path.join(db.SNAP_DIR, anonymize.gdpr_rel(r["photo"]))] if r["photo"] else []) + \
+                 [os.path.join(db.THUMB_DIR, f"{r['id']}.jpg"), os.path.join(db.CACHE_DIR, f"{r['id']}.jpg")]:
+            try:
+                size += os.path.getsize(p)
+            except OSError:
+                pass
+    span = (min(r["ts_local"] for r in rows), max(r["ts_local"] for r in rows)) if rows else None
+    return tpl.TemplateResponse("wipe.html", ctx(
+        request, label=label, cars=len(gids), measurements=len(rows), size=size, span=span,
+        params=dict(request.query_params)))
+
+
+@app.post("/settings/wipe")
+async def wipe_do(request: Request):
+    form = dict(await request.form())
+    if (form.get("confirm") or "").strip().upper() != "SMAZAT":
+        raise HTTPException(400, "Pro potvrzení napiš SMAZAT")
+    label, gids, rows = _wipe_selection(form)
+    c = db.conn()
+    for r in rows:
+        remove_files(r)
+    ids = [r["id"] for r in rows]
+    for i in range(0, len(ids), 500):
+        chunk = ids[i:i + 500]
+        c.execute(f"DELETE FROM passes WHERE id IN ({','.join('?' * len(chunk))})", chunk)
+    c.commit()
+    if form.get("mode") == "all":
+        c.execute("VACUUM")
+    groups.bump()
+    storage.clear_cache_dir() if form.get("mode") == "all" else None
+    logging.getLogger("wipe").warning("Smazáno %d průjezdů (%d měření): %s", len(gids), len(ids), label)
+    return RedirectResponse(f"/settings?wiped={len(gids)}#danger", 303)
 
 
 @app.post("/settings/clear-cache")

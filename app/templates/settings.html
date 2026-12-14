@@ -190,6 +190,32 @@
     <h2>GDPR verze</h2>
     <form method="post" action="/settings/reprocess"><button class="secondary" type="submit">Přepočítat anonymizaci všech fotek</button></form>
   </div>
+
+  <div class="card danger-zone" id="danger">
+    <h2>Nebezpečná zóna</h2>
+    {% if wiped %}<p class="notice" style="margin:0 0 10px">Smazáno {{ wiped }} průjezdů včetně fotek.</p>{% endif %}
+    <p class="muted" style="margin-top:0;font-size:14px">Smaže naměřené průjezdy a jejich fotky. Nastavení a kalibrace zůstanou. Před smazáním se ukáže náhled.</p>
+    <form method="get" action="/settings/wipe" class="wipe-row">
+      <input type="hidden" name="mode" value="hours">
+      <span>Posledních</span><input type="number" name="n" value="2" min="1" style="width:70px"><span>hodin</span>
+      <button class="secondary" type="submit">Náhled</button>
+    </form>
+    <form method="get" action="/settings/wipe" class="wipe-row">
+      <input type="hidden" name="mode" value="days">
+      <span>Posledních</span><input type="number" name="n" value="1" min="1" style="width:70px"><span>dní</span>
+      <button class="secondary" type="submit">Náhled</button>
+    </form>
+    <form method="get" action="/settings/wipe" class="wipe-row">
+      <input type="hidden" name="mode" value="range">
+      <span>Od</span><input type="date" name="from" required><span>do</span><input type="date" name="to" required>
+      <button class="secondary" type="submit">Náhled</button>
+    </form>
+    <form method="get" action="/settings/wipe" class="wipe-row">
+      <input type="hidden" name="mode" value="all">
+      <span>Všechna data</span><span class="spacer"></span>
+      <button class="danger" type="submit">Náhled smazání všeho</button>
+    </form>
+  </div>
 </div>
 </div>
 {% endblock %}

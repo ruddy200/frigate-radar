@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Smazat data{% endblock %}
+{% block content %}
+<h1>Smazat data – {{ label }}</h1>
+<div class="card danger-zone" style="max-width:640px">
+  {% if cars %}
+  <p style="margin-top:0">Smaže se <b>{{ cars|thousands }}</b> průjezdů ({{ measurements|thousands }} měření z kamer){% if span %}, od {{ span[0]|czdt }} do {{ span[1]|czdt }}{% endif %}.
+     Uvolní se zhruba <b>{{ size|bytes }}</b> fotek.</p>
+  <p class="muted" style="font-size:14px">Smazání je nevratné. Nastavení, kalibrace a záznamy ve Frigate zůstanou.</p>
+  <form method="post" action="/settings/wipe" class="toolbar" style="margin:12px 0 0">
+    {% for k, v in params.items() %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
+    <label class="muted" style="font-size:14px">Pro potvrzení napiš <b>SMAZAT</b>
+      <input name="confirm" autocomplete="off" required pattern="[Ss][Mm][Aa][Zz][Aa][Tt]" style="width:120px"></label>
+    <button class="danger" type="submit">Smazat {{ cars|thousands }} průjezdů</button>
+    <a class="btn secondary" href="/settings#danger">Zpět</a>
+  </form>
+  {% else %}
+  <p style="margin-top:0">V tomhle rozsahu nejsou žádné průjezdy.</p>
+  <a class="btn secondary" href="/settings#danger">Zpět</a>
+  {% endif %}
+</div>
+{% endblock %}

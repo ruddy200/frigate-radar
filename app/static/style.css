@@ -217,3 +217,7 @@ button[disabled] { opacity: .5; cursor: not-allowed; }
 .diskbar { display: flex; height: 14px; border-radius: 7px; overflow: hidden; background: var(--line); margin: 4px 0 8px; }
 .diskbar .radar { background: var(--accent); }
 .diskbar .other { background: var(--muted); }
+.danger-zone { border-color: color-mix(in srgb, var(--bad) 55%, var(--line)); }
+.danger-zone h2 { color: var(--bad); }
+.wipe-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 0; border-top: 1px solid var(--line); font-size: 14px; }
+.wipe-row .spacer { flex: 1; }
