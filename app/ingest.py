@@ -14,7 +14,7 @@ import httpx
 import paho.mqtt.client as mqtt
 from PIL import Image
 
-from . import anonymize, db, groups
+from . import anonymize, db, groups, speedcalc
 
 log = logging.getLogger("ingest")
 
@@ -132,18 +132,17 @@ class Ingestor:
         ts = float(obj.get("start_time") or now)
         ts_end = float(obj.get("end_time") or now)
 
-        excluded, note = 0, None
-        if avg is not None:
-            cal = avg * groups.cal_for(obj.get("camera"), s)
-            if cal < float(s["min_speed"]) or cal > float(s["max_speed"]):
-                excluded, note = 1, "automaticky: rychlost mimo povolený rozsah"
+        excluded, note = 0, None   # rozsah rychlostí se kontroluje až při čtení (podle zdroje rychlosti)
+        path = speedcalc.parse_path(obj.get("path_data"))
+        rs = speedcalc.raw_speed(path)
 
         c = db.conn()
         cur_ = c.execute(
             "INSERT OR IGNORE INTO passes(event_id, camera, label, ts, ts_end, ts_local, speed_avg, speed_max, "
-            "direction, score, excluded, note) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+            "direction, score, excluded, note, path, radar_raw, radar_n) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (eid, obj.get("camera"), obj.get("label"), ts, ts_end, local_str(ts), avg, vmax,
-             detect_direction(obj), obj.get("top_score") or obj.get("score"), excluded, note),
+             detect_direction(obj), obj.get("top_score") or obj.get("score"), excluded, note,
+             speedcalc.to_json(path) if path else None, rs["raw"] if rs else None, rs["n"] if rs else None),
         )
         c.commit()
         if cur_.rowcount:
@@ -227,3 +226,35 @@ def cleanup_loop():
         except Exception:  # noqa: BLE001
             log.exception("cleanup")
         time.sleep(3600)
+
+
+def backfill_paths(days: int = 14):
+    """Doplní dráhu a rychlost radaru u starších měření (z Frigate API), aby šlo hned kalibrovat."""
+    time.sleep(20)
+    c = db.conn()
+    rows = c.execute("SELECT id, event_id FROM passes WHERE path IS NULL AND ts > ? ORDER BY ts DESC",
+                     (time.time() - days * 86400,)).fetchall()
+    if not rows:
+        return
+    log.info("Doplňuji dráhy z Frigate pro %d měření", len(rows))
+    http = httpx.Client(timeout=10)
+    done = 0
+    for r in rows:
+        try:
+            resp = http.get(f"{FRIGATE_URL}/api/events/{r['event_id']}")
+            if resp.status_code != 200:
+                c.execute("UPDATE passes SET path = '[]' WHERE id = ?", (r["id"],))   # už neexistuje, nezkoušet znovu
+                continue
+            path = speedcalc.parse_path((resp.json().get("data") or {}).get("path_data"))
+            rs = speedcalc.raw_speed(path)
+            c.execute("UPDATE passes SET path = ?, radar_raw = ?, radar_n = ? WHERE id = ?",
+                      (speedcalc.to_json(path), rs["raw"] if rs else None, rs["n"] if rs else None, r["id"]))
+            done += 1
+        except Exception:  # noqa: BLE001
+            log.debug("backfill %s selhal", r["event_id"], exc_info=True)
+        if done % 20 == 0:
+            c.commit()
+        time.sleep(0.2)
+    c.commit()
+    groups.bump()
+    log.info("Dráhy doplněny u %d měření", done)

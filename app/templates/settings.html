@@ -36,6 +36,15 @@
     <p class="muted" style="font-size:13px;margin:4px 0 0">Připojení: MQTT <code>{{ env.MQTT_HOST }}</code>, Frigate <code>{{ env.FRIGATE_URL }}</code>, TZ <code>{{ env.TZ }}</code> (mění se v docker-compose).</p>
   </fieldset>
 
+  <fieldset id="zdroj">
+    <legend>Zdroj rychlosti</legend>
+    {% call row('Výchozí zdroj', 'Frigate = odhad Frigate ze zóny. Radar = výpočet radaru z dráhy auta (odolný vůči plotu a překážkám, kalibruje se podle známé rychlosti).') %}
+      <select name="speed_source"><option value="frigate" {{ 'selected' if s.speed_source == 'frigate' }}>Frigate</option><option value="radar" {{ 'selected' if s.speed_source == 'radar' }}>Radar</option></select>
+    {% endcall %}
+    {% call row('Zdroj pro jednotlivé kamery', 'Např. cam2hq=frigate, cam1hq=radar. Kamery, které tu nejsou, použijí výchozí zdroj. Přepínač v hlavičce to dočasně přebije jen pro tvoje zobrazení.') %}<input name="speed_source_cam" value="{{ s.speed_source_cam }}" placeholder="cam2hq=frigate, cam1hq=radar" style="width:100%">{% endcall %}
+    {% call row('Kalibrace radaru', 'km/h na 1 šířku obrazu za sekundu, pro každou kameru. Nastavíš nejsnáz v detailu průjezdu (Kalibrovat podle skutečné rychlosti) nebo návrhem vpravo.') %}<input name="radar_scale" value="{{ s.radar_scale }}" placeholder="cam2hq=92, cam1hq=77" style="width:100%">{% endcall %}
+  </fieldset>
+
   <fieldset id="kamery">
     <legend>Víc kamer – párování</legend>
     {% call row('Kalibrace kamer', 'Vlastní koeficient pro každou kameru, např. cam2hq=1.0, cam1hq=0.95. Kamery, které tu nejsou, použijí koeficient výše.') %}<input name="cam_calibration" value="{{ s.cam_calibration }}" placeholder="cam2hq=1.0, cam1hq=1.0" style="width:100%">{% endcall %}
@@ -96,6 +105,27 @@
       </div>
     </div>
   </div>
+  {% if radar_report %}
+  <div class="card" id="radar">
+    <h2>Kalibrace radaru</h2>
+    <p class="muted" style="margin-top:0;font-size:14px">Návrhy koeficientu z průjezdů za posledních {{ cal_days }} dní. Nejpřesnější je ale kalibrace podle GPS jízdy v detailu průjezdu.</p>
+    {% for r in radar_report %}
+      <h3 style="margin:14px 0 6px;font-size:15px">{{ r.camera }} <span class="muted" style="font-weight:400">· teď {{ r.current or 'nekalibrováno' }} · zdroj {{ r.source }}</span></h3>
+      {% for key, label in [('from_frigate', 'podle Frigate na téže kameře'), ('from_ref', 'podle referenční kamery ' ~ cal_ref)] %}{% set v = r[key] %}
+        {% if v %}
+        <form method="post" action="/settings/apply-calibration" class="toolbar" style="margin:4px 0">
+          <input type="hidden" name="field" value="radar_scale"><input type="hidden" name="camera" value="{{ r.camera }}"><input type="hidden" name="value" value="{{ v.k }}">
+          <span style="font-size:14px">{{ label }}: <b>{{ v.k }}</b> <span class="muted">({{ v.n }} měření)</span></span>
+          <span class="spacer"></span>
+          <button class="secondary" type="submit" {{ 'disabled' if v.n < 3 }}>Použít</button>
+        </form>
+        {% endif %}
+      {% endfor %}
+      {% if r.mismatch %}<p class="mild-t" style="font-size:13px;margin:4px 0">Návrhy se rozcházejí – Frigate na {{ r.camera }} měří jinak než referenční kamera. Věř návrhu podle referenční kamery (nebo GPS jízdě).</p>{% endif %}
+      {% if not r.from_frigate and not r.from_ref %}<p class="muted" style="font-size:13px;margin:4px 0">Zatím žádná měření s dráhou.</p>{% endif %}
+    {% endfor %}
+  </div>
+  {% endif %}
   {% if cal_ref %}
   <div class="card" id="kalibrace">
     <h2>Srovnání kamer</h2>

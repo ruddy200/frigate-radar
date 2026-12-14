@@ -30,10 +30,17 @@
 {% if items and view == 'table' %}
 <div class="card table-wrap pass-table">
 <table>
-  <thead><tr>
+  <thead>
+  <tr class="grp">
+    <th colspan="3"></th>
+    {% for c in ([ref] if ref else []) + other_cams %}<th colspan="2" class="camgrp">{{ c }}</th>{% endfor %}
+    {% if other_cams %}<th></th>{% endif %}
+    <th colspan="3"></th>
+  </tr>
+  <tr>
     <th>Čas</th><th>Směr</th><th>Typ</th>
-    {% if ref %}<th>{{ ref }}</th>{% endif %}
-    {% for c in other_cams %}<th>{{ c }}</th><th title="Rozdíl {{ c }} − {{ ref }}">Δ</th>{% endfor %}
+    {% for c in ([ref] if ref else []) + other_cams %}<th title="Odhad Frigate">Frigate</th><th title="Výpočet radaru z dráhy">Radar</th>{% endfor %}
+    {% if other_cams %}<th title="Rozdíl použitých rychlostí {{ other_cams|join(', ') }} − {{ ref }}">Δ</th>{% endif %}
     <th>Výsledná</th><th>Max</th><th></th>
   </tr></thead>
   <tbody>
@@ -44,11 +51,15 @@
       <td><a href="/passes/{{ g.id }}">{{ g.ts_local|czshort }}<span class="sec">:{{ g.ts_local[17:19] }}</span></a></td>
       <td>{{ g.direction_label or '–' }}</td>
       <td class="muted">{{ g.label }}</td>
-      {% if ref %}<td>{{ r|n }}</td>{% endif %}
-      {% for c in other_cams %}{% set v = g.per_cam.get(c) %}
-        <td>{{ v|n }}</td>
-        <td class="delta-cell {{ 'big' if (v is not none and r is not none and ((v - r)|abs) > 5) }}">{% if v is not none and r is not none %}{{ '+' if v - r > 0 }}{{ (v - r)|n }}{% else %}<span class="muted">–</span>{% endif %}</td>
+      {% for c in ([ref] if ref else []) + other_cams %}
+        {% set m = (g.members|selectattr('camera', 'equalto', c)|list or [none])[0] %}
+        {% for key in ['frigate', 'radar'] %}{% set v = g['per_cam_' ~ key[0]].get(c) %}
+        <td class="spd {{ 'used' if m and m.src == key }} {{ 'oor' if v is not none and (v < s.min_speed or v > s.max_speed) }}">{{ v|n }}</td>
+        {% endfor %}
       {% endfor %}
+      {% if other_cams %}{% set v = g.per_cam.get(other_cams[0]) %}
+        <td class="delta-cell {{ 'big' if (v is not none and r is not none and ((v - r)|abs) > 5) }}">{% if v is not none and r is not none %}{{ '+' if v - r > 0 }}{{ (v - r)|n }}{% else %}<span class="muted">–</span>{% endif %}</td>
+      {% endif %}
       <td class="res {{ 'bad-t' if diff is not none and diff > 10 else 'mild-t' if diff is not none and diff > 0 }}">{{ g.speed|n }}</td>
       <td class="muted">{{ g.speed_max_cal|n }}</td>
       <td>{% if g.excluded %}<span class="badge ex">vyřazeno</span>{% elif diff is not none and diff > 0 %}<span class="badge {{ 'bad' if diff > 10 else 'mild' }}">+{{ diff|n }}</span>{% endif %}</td>

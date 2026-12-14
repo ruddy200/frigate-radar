@@ -66,6 +66,9 @@ def startup():
         ingestor.start()
     threading.Thread(target=cleanup_loop, daemon=True, name="cleanup").start()
     threading.Thread(target=anonymize.worker, daemon=True, name="anon").start()
+    if os.environ.get("MQTT_DISABLED") != "1":
+        from .ingest import backfill_paths
+        threading.Thread(target=backfill_paths, daemon=True, name="backfill").start()
     # dořešit fotky, které ještě nemají GDPR verzi (např. po restartu)
     for r in db.conn().execute("SELECT id FROM passes WHERE photo IS NOT NULL AND persons IS NULL"):
         anonymize.enqueue(r[0])
@@ -89,6 +92,17 @@ async def basic_auth(request: Request, call_next):
 
 
 # ---------- pomocné ----------
+SRC_MODES = ("auto", "frigate", "radar")
+
+
+def settings_for(request: Request) -> dict:
+    """Nastavení + dočasný přepínač zdroje rychlosti z rozhraní (cookie 'src')."""
+    s = db.get_settings()
+    src = request.cookies.get("src")
+    if src in ("frigate", "radar"):
+        s["_src"] = src
+    return s
+
 def enrich(row, s) -> dict:
     """Jedno měření (řádek) – kalibrovaná rychlost podle kamery."""
     p = dict(row)
@@ -147,6 +161,7 @@ def cameras_in_db():
 def ctx(request: Request, **kw):
     s = kw.pop("s", None) or db.get_settings()
     return {"request": request, "s": s, "mqtt_ok": ingestor.connected,
+            "src_mode": request.cookies.get("src") if request.cookies.get("src") in SRC_MODES else "auto",
             "mqtt_disabled": os.environ.get("MQTT_DISABLED") == "1",
             "multi_cam": len(cameras_in_db()) > 1, **kw}
 
@@ -185,7 +200,7 @@ def compare(cur: dict, prev: dict) -> dict:
 
 @app.get("/")
 def dashboard(request: Request):
-    s = db.get_settings()
+    s = settings_for(request)
     now = datetime.now()
     today = now.date()
     now_s = now.strftime("%Y-%m-%d %H:%M:%S")
@@ -229,7 +244,7 @@ def dashboard(request: Request):
 
 @app.get("/passes")
 def passes(request: Request, page: int = 1):
-    s = db.get_settings()
+    s = settings_for(request)
     f = filters_from(request, s)
     sort = request.query_params.get("sort", "new")
     gs = groups.load(f, s)
@@ -253,6 +268,8 @@ def passes(request: Request, page: int = 1):
     ref = groups.ref_camera(s, cams)
     for g in items:
         g["per_cam"] = groups.per_camera(g)
+        g["per_cam_f"] = groups.per_camera(g, "speed_frigate")
+        g["per_cam_r"] = groups.per_camera(g, "speed_radar")
     return tpl.TemplateResponse("passes.html", ctx(
         request, s=s, f=f, sort=sort, view=view, items=items, total=total,
         page=page, pages=pages, qs=qs(f, sort=sort, view=view if view == "table" else ""),
@@ -262,7 +279,7 @@ def passes(request: Request, page: int = 1):
 
 @app.get("/passes/{pid}")
 def pass_detail(request: Request, pid: int):
-    s = db.get_settings()
+    s = settings_for(request)
     g = get_group(pid, s)
     for m in g["members"]:
         m["direction_label"] = {"L2R": s["dir_l2r"], "R2L": s["dir_r2l"]}.get(m["direction"], "")
@@ -276,7 +293,7 @@ def pass_detail(request: Request, pid: int):
     expected = groups.cameras(s) or cameras_in_db()
     missing = [cam for cam in expected if cam not in g["cameras"]] if len(expected) > 1 else []
     return tpl.TemplateResponse("detail.html", ctx(
-        request, s=s, g=g, missing=missing, ref=ref, prev=prev[0] if prev else None, next=nxt[0] if nxt else None))
+        request, s=s, g=g, missing=missing, ref=ref, calibrated=request.query_params.get("calibrated"), prev=prev[0] if prev else None, next=nxt[0] if nxt else None))
 
 
 @app.post("/passes/{pid}")
@@ -333,7 +350,7 @@ def pass_delete(pid: int):
 
 @app.get("/stats")
 def stats_page(request: Request):
-    s = db.get_settings()
+    s = settings_for(request)
     f = filters_from(request, s)
     if not f["date_from"] and not f["date_to"]:
         f["date_from"], f["date_to"] = groups.default_range()
@@ -387,7 +404,7 @@ def passes_csv(gs, s, photo_names=None) -> str:
 
 @app.get("/export.csv")
 def export_csv(request: Request):
-    s = db.get_settings()
+    s = settings_for(request)
     gs = groups.load(filters_from(request, s), s)
     return Response(passes_csv(gs, s), media_type="text/csv; charset=utf-8",
                     headers={"Content-Disposition": 'attachment; filename="prujezdy.csv"'})
@@ -395,7 +412,7 @@ def export_csv(request: Request):
 
 @app.get("/export-stats.csv")
 def export_stats_csv(request: Request):
-    s = db.get_settings()
+    s = settings_for(request)
     f = filters_from(request, s)
     period = request.query_params.get("period", "day")
     if period not in stats.PERIODS:
@@ -408,7 +425,7 @@ def export_stats_csv(request: Request):
 @app.get("/export.zip")
 def export_zip(request: Request):
     """Balík pro město: CSV průjezdů, statistiky a GDPR fotky (nikdy originály), jedna fotka na auto."""
-    s = db.get_settings()
+    s = settings_for(request)
     f = filters_from(request, s)
     photos = request.query_params.get("photos", "overlay")   # overlay | gdpr | none
     gs = groups.load(f, s)
@@ -584,6 +601,8 @@ def parse_settings_form(form: dict, current: dict, partial=False) -> dict:
     for k in ("ov_text_pos", "ov_sign_pos"):
         if k in out and out[k] not in POSITIONS:
             out[k] = current[k]
+    if "speed_source" in out and out["speed_source"] not in ("frigate", "radar"):
+        out["speed_source"] = current["speed_source"]
     if "anon_mode" in out and out["anon_mode"] not in ANON_MODES:
         out["anon_mode"] = current["anon_mode"]
     return out
@@ -595,12 +614,15 @@ def settings_page(request: Request, saved: int = 0, reprocess: int = -1):
     cams = cameras_in_db()
     ref = groups.ref_camera(s, cams)
     days = int(request.query_params.get("cal_days", 30))
-    report = []
+    report, radar_rep = [], []
+    frm, to = groups.default_range(days - 1)
+    recent = groups.load({"date_from": frm, "date_to": to, "include_excluded": ""}, s)
     if ref and len(cams) > 1:
-        frm, to = groups.default_range(days - 1)
-        report = groups.calibration_report(groups.load({"date_from": frm, "date_to": to}, s), s, ref)
+        report = groups.calibration_report(recent, s, ref)
+    if ref:
+        radar_rep = groups.radar_report(recent, s, ref)
     return tpl.TemplateResponse("settings.html", ctx(
-        request, s=s, cal_report=report, cal_ref=ref, cal_days=days, positions=POSITIONS, anon_modes=ANON_MODES, saved=saved,
+        request, s=s, cal_report=report, radar_report=radar_rep, cal_ref=ref, cal_days=days, positions=POSITIONS, anon_modes=ANON_MODES, saved=saved,
         model_ok=anonymize.detector.available, queue=anonymize.queue_size(), reprocess=reprocess, has_custom=os.path.exists(db.SIGN_PATH),
         env={"MQTT_HOST": os.environ.get("MQTT_HOST", "mosquitto"),
              "FRIGATE_URL": os.environ.get("FRIGATE_URL", "http://frigate:5000"),
@@ -626,13 +648,14 @@ async def apply_calibration(request: Request):
     """Uloží navržený koeficient kamery do 'Kalibrace kamer'."""
     form = await request.form()
     cam, val = (form.get("camera") or "").strip(), (form.get("value") or "").strip()
+    key = "radar_scale" if form.get("field") == "radar_scale" else "cam_calibration"
     s = db.get_settings()
-    cal = groups.parse_cal(s.get("cam_calibration", ""))
+    cal = groups.parse_cal(s.get(key, ""))
     try:
         cal[cam] = round(float(val.replace(",", ".")), 3)
     except ValueError:
         raise HTTPException(400, "Neplatná hodnota")
-    db.save_settings({"cam_calibration": ", ".join(f"{k}={v}" for k, v in cal.items())})
+    db.save_settings({key: ", ".join(f"{k}={v}" for k, v in cal.items())})
     groups.bump()
     return RedirectResponse("/settings?saved=1#kalibrace", 303)
 
@@ -673,6 +696,44 @@ def sign_png():
     buf = io.BytesIO()
     img.save(buf, "PNG")
     return Response(buf.getvalue(), media_type="image/png", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/src/{mode}")
+def set_source(request: Request, mode: str):
+    """Přepne zobrazený zdroj rychlosti (auto = podle nastavení) a vrátí se zpět."""
+    back = request.headers.get("referer") or "/"
+    resp = RedirectResponse(back, 303)
+    if mode in ("frigate", "radar"):
+        resp.set_cookie("src", mode, max_age=365 * 86400, samesite="lax")
+    else:
+        resp.delete_cookie("src")
+    return resp
+
+
+@app.post("/passes/{pid}/calibrate")
+async def pass_calibrate(request: Request, pid: int):
+    """Kalibrace podle známé (GPS) rychlosti tohoto měření: radar nebo Frigate koeficient kamery."""
+    form = await request.form()
+    row = get_pass(pid)
+    try:
+        real = float(str(form.get("real", "")).replace(",", "."))
+    except ValueError:
+        raise HTTPException(400, "Zadej skutečnou rychlost v km/h")
+    target = form.get("target")
+    s = db.get_settings()
+    if target == "radar":
+        if not row["radar_raw"]:
+            raise HTTPException(400, "U tohoto měření chybí dráha – radar ho neumí spočítat")
+        key, val = "radar_scale", real / row["radar_raw"]
+    else:
+        if not row["speed_avg"]:
+            raise HTTPException(400, "Frigate u tohoto měření rychlost neposlal")
+        key, val = "cam_calibration", real / row["speed_avg"]
+    cal = groups.parse_cal(s.get(key, ""))
+    cal[row["camera"]] = round(val, 3)
+    db.save_settings({key: ", ".join(f"{k}={v}" for k, v in cal.items())})
+    groups.bump()
+    return RedirectResponse(f"/passes/{pid}?calibrated={target}", 303)
 
 
 @app.get("/health")

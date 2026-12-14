@@ -31,6 +31,9 @@ CREATE TABLE IF NOT EXISTS passes (
     excluded    INTEGER NOT NULL DEFAULT 0,
     note        TEXT,
     ts_end      REAL,                   -- konec sledování objektu (pro párování kamer)
+    path        TEXT,                   -- dráha z Frigate [[x, y, t], ...] (JSON)
+    radar_raw   REAL,                   -- rychlost z dráhy v šířkách obrazu/s (před kalibrací)
+    radar_n     INTEGER,                -- počet bodů dráhy použitých pro výpočet
     group_id    INTEGER                 -- id prvního měření stejného auta (víc kamer = jeden průjezd)
 );
 CREATE INDEX IF NOT EXISTS ix_passes_ts_local ON passes(ts_local);
@@ -53,6 +56,10 @@ DEFAULTS = {
     "group_window": 8.0,                  # s – měření z různých kamer blíž než tohle = stejné auto (0 = nepárovat)
     "prefer_camera": "",                # prázdné = průměr ze všech kamer, jinak rychlost z téhle kamery
     "photo_camera": "",                 # fotka průjezdu přednostně z téhle kamery
+    # zdroj rychlosti: 'frigate' = odhad Frigate ze zóny, 'radar' = výpočet radaru z dráhy auta
+    "speed_source": "frigate",          # výchozí pro kamery, které nejsou v seznamu níže
+    "speed_source_cam": "",             # 'cam2hq=frigate, cam1hq=radar'
+    "radar_scale": "",                  # 'cam1hq=76.7' – km/h na 1 šířku obrazu za sekundu (kalibrace radaru)
     "min_speed": 5,                     # mimo rozsah => automaticky vyřazeno
     "max_speed": 150,
     "dir_l2r": "→ doprava",
@@ -100,10 +107,13 @@ def init():
     c = conn()
     c.executescript(SCHEMA)
     cols = {r["name"] for r in c.execute("PRAGMA table_info(passes)")}
-    for col, typ in (("photo_gdpr", "TEXT"), ("persons", "INTEGER"), ("ts_end", "REAL"), ("group_id", "INTEGER")):
+    for col, typ in (("photo_gdpr", "TEXT"), ("persons", "INTEGER"), ("ts_end", "REAL"), ("group_id", "INTEGER"),
+                     ("path", "TEXT"), ("radar_raw", "REAL"), ("radar_n", "INTEGER")):
         if col not in cols:
             c.execute(f"ALTER TABLE passes ADD COLUMN {col} {typ}")
     c.execute("UPDATE passes SET group_id = id WHERE group_id IS NULL")   # stará data: každé měření = vlastní průjezd
+    # rozsah rychlostí se dnes vyhodnocuje až při čtení (podle zvoleného zdroje) – zrušit staré automatické vyřazení
+    c.execute("UPDATE passes SET excluded = 0, note = NULL WHERE note LIKE 'automaticky:%'")
     c.execute("CREATE INDEX IF NOT EXISTS ix_passes_group ON passes(group_id)")
     c.commit()
 

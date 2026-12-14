@@ -61,6 +61,24 @@ def cal_for(camera: str, s: dict) -> float:
     return parse_cal(s.get("cam_calibration", "")).get(camera or "", float(s["calibration"]))
 
 
+def radar_k_for(camera: str, s: dict):
+    """Kalibrace radaru: km/h na 1 šířku obrazu za sekundu. None = kamera ještě není zkalibrovaná."""
+    return parse_cal(s.get("radar_scale", "")).get(camera or "")
+
+
+def source_for(camera: str, s: dict) -> str:
+    """Zdroj rychlosti pro kameru: přepínač v rozhraní (_src) > nastavení kamery > výchozí."""
+    if s.get("_src") in ("frigate", "radar"):
+        return s["_src"]
+    per = {}
+    for part in re.split(r"[,;\n]+", s.get("speed_source_cam", "") or ""):
+        if "=" in part:
+            k, v = part.split("=", 1)
+            per[k.strip()] = v.strip().lower()
+    src = per.get(camera or "", s.get("speed_source") or "frigate")
+    return src if src in ("frigate", "radar") else "frigate"
+
+
 def cameras(s: dict) -> list:
     return [c.strip() for c in (s.get("camera") or "").split(",") if c.strip()]
 
@@ -109,10 +127,18 @@ def invalidate(gid: int):
 # ---------- skládání skupin ----------
 def _member(row, s) -> dict:
     m = dict(row)
+    m.pop("path", None)   # dráha je velká, v seznamech není potřeba
     cal = cal_for(m["camera"], s)
+    k = radar_k_for(m["camera"], s)
     m["cal"] = cal
-    m["speed"] = m["speed_avg"] * cal if m["speed_avg"] is not None else None
-    m["speed_max_cal"] = m["speed_max"] * cal if m["speed_max"] is not None else None
+    m["radar_k"] = k
+    m["speed_frigate"] = m["speed_avg"] * cal if m["speed_avg"] is not None else None
+    m["speed_radar"] = m["radar_raw"] * k if (m.get("radar_raw") and k) else None
+    m["src"] = source_for(m["camera"], s)
+    m["speed"] = m["speed_" + m["src"]]
+    m["speed_max_cal"] = m["speed_max"] * cal if (m["speed_max"] is not None and m["src"] == "frigate") else None
+    lo, hi = float(s["min_speed"]), float(s["max_speed"])
+    m["out_of_range"] = m["speed"] is not None and not (lo <= m["speed"] <= hi)
     return m
 
 
@@ -130,7 +156,7 @@ def build(rows, s) -> list:
     out = []
     for gid, ms in by_gid.items():
         ms.sort(key=lambda m: m["ts"])
-        valid = [m for m in ms if not m["excluded"] and m["speed"] is not None]
+        valid = [m for m in ms if not m["excluded"] and m["speed"] is not None and not m["out_of_range"]]
         speed = None
         if valid:
             pref = [m for m in valid if m["camera"] == prefer]
@@ -239,9 +265,11 @@ def ref_camera(s: dict, known: list = None):
     return cams[0] if cams else None
 
 
-def per_camera(g: dict) -> dict:
-    """{kamera: kalibrovaná rychlost} pro nevyřazená měření skupiny."""
-    return {m["camera"]: m["speed"] for m in g["members"] if not m["excluded"] and m["speed"] is not None}
+def per_camera(g: dict, key: str = "speed") -> dict:
+    """{kamera: rychlost} pro nevyřazená měření skupiny (key: speed | speed_frigate | speed_radar)."""
+    lo_hi = lambda m: not m["out_of_range"] if key == "speed" else True  # noqa: E731
+    return {m["camera"]: m[key] for m in g["members"]
+            if not m["excluded"] and m.get(key) is not None and lo_hi(m)}
 
 
 def calibration_report(gs: list, s: dict, ref: str) -> list:
@@ -250,10 +278,11 @@ def calibration_report(gs: list, s: dict, ref: str) -> list:
     from statistics import median
     pairs: dict = {}
     for g in gs:
-        sp = per_camera(g)
-        if ref not in sp or len(sp) < 2:
+        sp = per_camera(g)                       # referenční kamera: zvolená (důvěryhodná) rychlost
+        fr = per_camera(g, "speed_frigate")      # ostatní kamery: rychlost z Frigate (tu koeficient opravuje)
+        if ref not in sp:
             continue
-        for cam, v in sp.items():
+        for cam, v in fr.items():
             if cam == ref or not v:
                 continue
             pairs.setdefault(cam, []).append((g["direction"], sp[ref] / v, v - sp[ref]))
@@ -277,4 +306,36 @@ def calibration_report(gs: list, s: dict, ref: str) -> list:
             # rozdíl mezi směry > 10 % = zóna pravděpodobně neleží v rovině silnice
             "dir_warning": len(by_dir) == 2 and abs(by_dir["L2R"]["ratio"] - by_dir["R2L"]["ratio"]) > 0.1 * ratio,
         })
+    return out
+
+
+def radar_report(gs: list, s: dict, ref: str) -> list:
+    """Návrh koeficientu radaru pro každou kameru:
+    - z Frigate téže kamery (když Frigate na ní měří dobře, typicky referenční kamera),
+    - ze spárovaných průjezdů s referenční kamerou (její zvolená rychlost / surová rychlost radaru)."""
+    from statistics import median
+    lo, hi = float(s["min_speed"]), float(s["max_speed"])
+    same, cross = {}, {}
+    for g in gs:
+        ref_m = next((m for m in g["members"] if m["camera"] == ref and not m["excluded"]
+                      and m["speed"] is not None and not m["out_of_range"]), None)
+        for m in g["members"]:
+            if m["excluded"] or not m.get("radar_raw"):
+                continue
+            if m["speed_frigate"] is not None and lo <= m["speed_frigate"] <= hi:
+                same.setdefault(m["camera"], []).append(m["speed_frigate"] / m["radar_raw"])
+            if ref_m and m["camera"] != ref:
+                cross.setdefault(m["camera"], []).append(ref_m["speed"] / m["radar_raw"])
+    cams = cameras(s) or sorted(set(same) | set(cross))
+    out = []
+    for cam in cams:
+        r = {"camera": cam, "current": radar_k_for(cam, s), "source": source_for(cam, {**s, "_src": None})}
+        if same.get(cam):
+            r["from_frigate"] = {"n": len(same[cam]), "k": round(median(same[cam]), 1)}
+        if cross.get(cam):
+            r["from_ref"] = {"n": len(cross[cam]), "k": round(median(cross[cam]), 1)}
+        if r.get("from_frigate") and r.get("from_ref"):
+            a_, b_ = r["from_frigate"]["k"], r["from_ref"]["k"]
+            r["mismatch"] = abs(a_ - b_) > 0.15 * b_    # Frigate na téhle kameře nesedí s referencí
+        out.append(r)
     return out

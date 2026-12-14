@@ -25,6 +25,11 @@
       {% if mqtt_disabled %}<span class="dot"></span>MQTT vypnuto
       {% else %}<span class="dot {{ 'ok' if mqtt_ok }}"></span>{{ 'MQTT připojeno' if mqtt_ok else 'MQTT odpojeno' }}{% endif %}
     </span>
+    <div class="seg src-switch" role="group" aria-label="Zdroj rychlosti" title="Odkud brát rychlost: podle nastavení, odhad Frigate, nebo výpočet radaru z dráhy auta">
+      <a class="{{ 'on' if src_mode == 'auto' }}" href="/src/auto">Auto</a>
+      <a class="{{ 'on' if src_mode == 'frigate' }}" href="/src/frigate">Frigate</a>
+      <a class="{{ 'on' if src_mode == 'radar' }}" href="/src/radar">Radar</a>
+    </div>
     <span class="limit-sign" title="Rychlostní limit {{ s.speed_limit }} km/h">{{ s.speed_limit }}</span>
   </div>
 </header>

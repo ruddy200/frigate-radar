@@ -41,10 +41,24 @@ for d in range(days, -1, -1):
             t0 = ts + dt
             ceid = f"{t0:.6f}-{cam}-{uuid.uuid4().hex[:4]}"
             sp = speed * bias + random.uniform(-1.5, 1.5)
-            base = {"id": ceid, "camera": cam, "label": label, "start_time": t0, "end_time": t0 + 3,
+            if cam == "cam1hq":
+                sp = speed * random.uniform(2.0, 5.0)     # Frigate na cam1 ujíždí (špatná zóna)
+            # dráha: x se mění úměrně skutečné rychlosti (k = km/h na šířku obrazu/s), y poskakuje (plot),
+            # občas jeden skok rámečku (túje)
+            k_true = {"cam2hq": 92.0, "cam1hq": 77.0}[cam]
+            vx = speed / k_true * (-1 if left else 1)
+            x, tt, path = (0.85 if left else 0.15), t0, []
+            while 0.05 < x < 0.95:
+                yj = 0.3 + random.uniform(-0.02, 0.02)
+                if random.random() < 0.1:
+                    yj += 0.05
+                path.append([[round(x + random.uniform(-0.004, 0.004), 4), round(yj, 4)], tt])
+                dt = random.choice([0.1, 0.12, 0.2])
+                tt += dt
+                x += vx * dt
+            base = {"id": ceid, "camera": cam, "label": label, "start_time": t0, "end_time": tt,
                     "top_score": random.uniform(.7, .95), "entered_zones": ["silnice"], "false_positive": False,
-                    "velocity_angle": 180 if left else 0,
-                    "path_data": [[[0.9 if left else 0.1, 0.35], t0], [[0.1 if left else 0.9, 0.36], t0 + 2]]}
+                    "velocity_angle": 180 if left else 0, "path_data": path}
             ing.handle({"type": "update", "after": {**base, "current_estimated_speed": sp * 1.07}})
             ing.handle({"type": "end", "after": {**base, "average_estimated_speed": sp}})
         n += 1
