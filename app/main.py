@@ -16,7 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from PIL import Image
 
-from . import anonymize, db, groups, overlay, stats
+from . import anonymize, db, groups, overlay, stats, storage
 from .ingest import Ingestor, cleanup_loop
 
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"),
@@ -56,6 +56,7 @@ tpl.env.filters["n"] = fmt
 tpl.env.filters["czdt"] = lambda s: overlay.fmt_time(s) if s else ""
 tpl.env.filters["czshort"] = lambda s: f"{int(s[8:10])}. {int(s[5:7])}. {s[11:16]}" if s else ""
 tpl.env.filters["czdate"] = lambda s: f"{int(s[8:10])}. {int(s[5:7])}. {s[:4]}" if s else ""
+tpl.env.filters["bytes"] = storage.human
 tpl.env.filters["thousands"] = lambda v: f"{v:,}".replace(",", "\u00a0") if isinstance(v, int) else v
 
 
@@ -67,8 +68,8 @@ def startup():
     threading.Thread(target=cleanup_loop, daemon=True, name="cleanup").start()
     threading.Thread(target=anonymize.worker, daemon=True, name="anon").start()
     if os.environ.get("MQTT_DISABLED") != "1":
-        from .ingest import backfill_paths
-        threading.Thread(target=backfill_paths, daemon=True, name="backfill").start()
+        from .ingest import zone_watch_loop
+        threading.Thread(target=zone_watch_loop, daemon=True, name="zones").start()
     # dořešit fotky, které ještě nemají GDPR verzi (např. po restartu)
     for r in db.conn().execute("SELECT id FROM passes WHERE photo IS NOT NULL AND persons IS NULL"):
         anonymize.enqueue(r[0])
@@ -622,7 +623,10 @@ def settings_page(request: Request, saved: int = 0, reprocess: int = -1):
     if ref:
         radar_rep = groups.radar_report(recent, s, ref)
     return tpl.TemplateResponse("settings.html", ctx(
-        request, s=s, cal_report=report, radar_report=radar_rep, cal_ref=ref, cal_days=days, positions=POSITIONS, anon_modes=ANON_MODES, saved=saved,
+        request, s=s, cal_report=report, radar_report=radar_rep, cal_ref=ref, cal_days=days,
+        disk=storage.get(int(s.get("photo_retention_days") or 0), fresh=request.query_params.get("disk") == "fresh"),
+        cleared=request.query_params.get("cleared"), recomputed=request.query_params.get("recomputed"),
+        zone_ranges=__import__("app.ingest", fromlist=["zone_ranges"]).zone_ranges(), positions=POSITIONS, anon_modes=ANON_MODES, saved=saved,
         model_ok=anonymize.detector.available, queue=anonymize.queue_size(), reprocess=reprocess, has_custom=os.path.exists(db.SIGN_PATH),
         env={"MQTT_HOST": os.environ.get("MQTT_HOST", "mosquitto"),
              "FRIGATE_URL": os.environ.get("FRIGATE_URL", "http://frigate:5000"),
@@ -658,6 +662,19 @@ async def apply_calibration(request: Request):
     db.save_settings({key: ", ".join(f"{k}={v}" for k, v in cal.items())})
     groups.bump()
     return RedirectResponse("/settings?saved=1#kalibrace", 303)
+
+
+@app.post("/settings/recompute-radar")
+def settings_recompute_radar():
+    from .ingest import recompute_radar
+    n = recompute_radar(force=True)
+    return RedirectResponse(f"/settings?saved=1&recomputed={n}#radar", 303)
+
+
+@app.post("/settings/clear-cache")
+def settings_clear_cache():
+    n = storage.clear_cache_dir()
+    return RedirectResponse(f"/settings?cleared={n}#uloziste", 303)
 
 
 @app.post("/settings/reprocess")
@@ -725,12 +742,14 @@ async def pass_calibrate(request: Request, pid: int):
         if not row["radar_raw"]:
             raise HTTPException(400, "U tohoto měření chybí dráha – radar ho neumí spočítat")
         key, val = "radar_scale", real / row["radar_raw"]
+        cal_key = f"{row['camera']}:{row['direction']}" if row["direction"] else row["camera"]
     else:
         if not row["speed_avg"]:
             raise HTTPException(400, "Frigate u tohoto měření rychlost neposlal")
         key, val = "cam_calibration", real / row["speed_avg"]
+        cal_key = row["camera"]
     cal = groups.parse_cal(s.get(key, ""))
-    cal[row["camera"]] = round(val, 3)
+    cal[cal_key] = round(val, 3)
     db.save_settings({key: ", ".join(f"{k}={v}" for k, v in cal.items())})
     groups.bump()
     return RedirectResponse(f"/passes/{pid}?calibrated={target}", 303)

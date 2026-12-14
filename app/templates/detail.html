@@ -56,10 +56,10 @@
           <summary>Kalibrovat podle skutečné rychlosti</summary>
           <form method="post" action="/passes/{{ m.id }}/calibrate" class="toolbar" style="margin:8px 0 0">
             <label class="muted" style="font-size:13px">Skutečná rychlost (GPS) <input type="number" step="0.1" name="real" required style="width:80px"> km/h</label>
-            {% if m.radar_raw %}<button type="submit" name="target" value="radar">Nastavit radar pro {{ m.camera }}</button>{% endif %}
+            {% if m.radar_raw %}<button type="submit" name="target" value="radar">Nastavit radar: {{ m.camera }}, {{ m.direction_label or 'oba směry' }}</button>{% endif %}
             {% if m.speed_avg %}<button type="submit" class="secondary" name="target" value="frigate">Nastavit koeficient Frigate</button>{% endif %}
           </form>
-          <p class="muted" style="font-size:12px;margin:6px 0 0">Radar: koeficient = skutečná ÷ {{ '%.3f'|format(m.radar_raw) if m.radar_raw else '–' }}. Platí zpětně pro všechna měření kamery {{ m.camera }}. Pro jistotu kalibruj z víc jízd v obou směrech.</p>
+          <p class="muted" style="font-size:12px;margin:6px 0 0">Radar: koeficient = skutečná ÷ {{ '%.3f'|format(m.radar_raw) if m.radar_raw else '–' }}, uloží se pro {{ m.camera }} a tento směr (každý směr jede v jiném pruhu, jinak daleko od kamery). Platí zpětně. Kalibruj oba směry.</p>
         </details>
         <dl class="kpi" style="display:grid;grid-template-columns:1fr auto;gap:2px 12px;margin:10px 0 0;font-size:13px">
           <dt class="muted">Max. rychlost (Frigate)</dt><dd style="margin:0;text-align:right">{{ m.speed_max_cal|n }} km/h</dd>

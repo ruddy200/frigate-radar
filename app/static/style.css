@@ -214,3 +214,6 @@ button[disabled] { opacity: .5; cursor: not-allowed; }
 .pass-table td.spd { color: var(--muted); }
 .pass-table td.spd.used { color: var(--fg); font-weight: 600; }
 .pass-table td.spd.oor { text-decoration: line-through; }
+.diskbar { display: flex; height: 14px; border-radius: 7px; overflow: hidden; background: var(--line); margin: 4px 0 8px; }
+.diskbar .radar { background: var(--accent); }
+.diskbar .other { background: var(--muted); }

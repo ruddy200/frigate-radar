@@ -42,7 +42,7 @@
       <select name="speed_source"><option value="frigate" {{ 'selected' if s.speed_source == 'frigate' }}>Frigate</option><option value="radar" {{ 'selected' if s.speed_source == 'radar' }}>Radar</option></select>
     {% endcall %}
     {% call row('Zdroj pro jednotlivé kamery', 'Např. cam2hq=frigate, cam1hq=radar. Kamery, které tu nejsou, použijí výchozí zdroj. Přepínač v hlavičce to dočasně přebije jen pro tvoje zobrazení.') %}<input name="speed_source_cam" value="{{ s.speed_source_cam }}" placeholder="cam2hq=frigate, cam1hq=radar" style="width:100%">{% endcall %}
-    {% call row('Kalibrace radaru', 'km/h na 1 šířku obrazu za sekundu, pro každou kameru. Nastavíš nejsnáz v detailu průjezdu (Kalibrovat podle skutečné rychlosti) nebo návrhem vpravo.') %}<input name="radar_scale" value="{{ s.radar_scale }}" placeholder="cam2hq=92, cam1hq=77" style="width:100%">{% endcall %}
+    {% call row('Kalibrace radaru', 'km/h na 1 šířku obrazu za sekundu, zvlášť pro každou kameru a směr (každý směr jede v jiném pruhu): cam2hq:L2R = doprava, cam2hq:R2L = doleva. Nastavíš nejsnáz v detailu průjezdu nebo návrhem vpravo.') %}<input name="radar_scale" value="{{ s.radar_scale }}" placeholder="cam2hq:L2R=71, cam2hq:R2L=92, cam1hq:L2R=…, cam1hq:R2L=…" style="width:100%">{% endcall %}
   </fieldset>
 
   <fieldset id="kamery">
@@ -105,16 +105,51 @@
       </div>
     </div>
   </div>
+  <div class="card" id="uloziste">
+    <div class="toolbar" style="margin:0 0 8px"><h2 style="margin:0">Úložiště</h2><span class="spacer"></span><a href="/settings?disk=fresh#uloziste" style="font-size:13px">přepočítat</a></div>
+    {% if cleared %}<p class="notice" style="margin:0 0 10px">Smazáno {{ cleared }} souborů z mezipaměti.</p>{% endif %}
+    {% set tot = disk.disk_total or 1 %}
+    <div class="diskbar" role="img" aria-label="Radar {{ disk.radar|bytes }}, ostatní {{ disk.other|bytes }}, volné {{ disk.disk_free|bytes }}">
+      <span class="radar" style="width: {{ [disk.radar / tot * 100, 0.6]|max }}%"></span>
+      <span class="other" style="width: {{ disk.other / tot * 100 }}%"></span>
+    </div>
+    <ul class="bands-legend" style="margin-bottom:10px">
+      <li><i style="background:var(--accent)"></i>radar <b>{{ disk.radar|bytes }}</b></li>
+      <li><i style="background:var(--muted)"></i>ostatní <b>{{ disk.other|bytes }}</b></li>
+      <li><i style="background:var(--line)"></i>volné <b>{{ disk.disk_free|bytes }}</b> z {{ disk.disk_total|bytes }}</li>
+    </ul>
+    <dl class="cal-dl">
+      <dt>Fotky – originály</dt><dd>{{ disk.orig|bytes }}</dd>
+      <dt>Fotky – GDPR kopie</dt><dd>{{ disk.gdpr|bytes }}</dd>
+      <dt>Náhledy</dt><dd>{{ disk.thumbs|bytes }}</dd>
+      <dt>Mezipaměť overlayů</dt><dd>{{ disk.cache|bytes }}</dd>
+      <dt>Databáze</dt><dd>{{ disk.db|bytes }}</dd>
+      <dt>Přírůstek fotek za den</dt><dd>{{ disk.daily|bytes if disk.daily else '–' }}{% if disk.days_measured %} <span class="muted">(průměr {{ disk.days_measured }} dní)</span>{% endif %}</dd>
+      {% if disk.steady %}<dt>Při mazání po {{ s.photo_retention_days }} dnech se ustálí na</dt><dd>~{{ disk.steady|bytes }}</dd>{% endif %}
+      {% if disk.days_to_full and not s.photo_retention_days %}<dt>Bez mazání se disk zaplní za</dt><dd>~{{ (disk.days_to_full|int)|thousands }} dní</dd>{% endif %}
+    </dl>
+    {% if not s.photo_retention_days and disk.daily %}<p class="muted" style="font-size:13px;margin:8px 0 0">Fotky se nemažou. Nastav „Mazat fotky po (dnech)“ – třeba 180 – a statistiky zůstanou celé.</p>{% endif %}
+    <form method="post" action="/settings/clear-cache" class="toolbar" style="margin:10px 0 0">
+      <button class="secondary" type="submit">Vyčistit mezipaměť ({{ disk.cache|bytes }})</button>
+      <span class="muted" style="font-size:13px">fotky s overlayem se při zobrazení vytvoří znovu</span>
+    </form>
+  </div>
+
   {% if radar_report %}
   <div class="card" id="radar">
     <h2>Kalibrace radaru</h2>
+    {% if recomputed %}<p class="notice" style="margin:0 0 10px">Rychlost radaru přepočítána u {{ recomputed }} měření.</p>{% endif %}
+    <p class="muted" style="margin-top:0;font-size:14px">Radar počítá jen z části dráhy uvnitř zóny „{{ s.zone }}“ (rozsah načtený z Frigate):
+      {% for cam, r in zone_ranges.items() %}<b>{{ cam }}</b> x {{ r[0] }}–{{ r[1] }}{{ ', ' if not loop.last }}{% else %}<span class="mild-t">zóny se nepodařilo načíst z Frigate – počítá se z celé dráhy</span>{% endfor %}.
+      Po změně zóny ve Frigate se rychlosti do 10 minut přepočítají samy.</p>
+    <form method="post" action="/settings/recompute-radar" class="toolbar" style="margin:0 0 8px"><button class="secondary" type="submit">Přepočítat hned</button></form>
     <p class="muted" style="margin-top:0;font-size:14px">Návrhy koeficientu z průjezdů za posledních {{ cal_days }} dní. Nejpřesnější je ale kalibrace podle GPS jízdy v detailu průjezdu.</p>
     {% for r in radar_report %}
-      <h3 style="margin:14px 0 6px;font-size:15px">{{ r.camera }} <span class="muted" style="font-weight:400">· teď {{ r.current or 'nekalibrováno' }} · zdroj {{ r.source }}</span></h3>
+      <h3 style="margin:14px 0 6px;font-size:15px">{{ r.camera }}, {{ s.dir_l2r if r.direction == 'L2R' else s.dir_r2l }} <span class="muted" style="font-weight:400">· teď {{ r.current or 'nekalibrováno' }} · zdroj {{ r.source }}</span></h3>
       {% for key, label in [('from_frigate', 'podle Frigate na téže kameře'), ('from_ref', 'podle referenční kamery ' ~ cal_ref)] %}{% set v = r[key] %}
         {% if v %}
         <form method="post" action="/settings/apply-calibration" class="toolbar" style="margin:4px 0">
-          <input type="hidden" name="field" value="radar_scale"><input type="hidden" name="camera" value="{{ r.camera }}"><input type="hidden" name="value" value="{{ v.k }}">
+          <input type="hidden" name="field" value="radar_scale"><input type="hidden" name="camera" value="{{ r.key }}"><input type="hidden" name="value" value="{{ v.k }}">
           <span style="font-size:14px">{{ label }}: <b>{{ v.k }}</b> <span class="muted">({{ v.n }} měření)</span></span>
           <span class="spacer"></span>
           <button class="secondary" type="submit" {{ 'disabled' if v.n < 3 }}>Použít</button>

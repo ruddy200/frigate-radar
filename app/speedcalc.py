@@ -13,7 +13,7 @@ from statistics import median
 
 EDGE = 0.03          # body těsně u okraje obrazu – rámeček je tam oříznutý, ignorovat
 MIN_POINTS = 3
-MIN_SPAN = 0.35      # s – kratší dráha je moc nejistá
+MIN_SPAN = 0.25      # s – kratší dráha je moc nejistá
 
 
 def parse_path(path_data) -> list:
@@ -29,9 +29,12 @@ def parse_path(path_data) -> list:
     return out
 
 
-def raw_speed(path) -> dict | None:
-    """Vrátí {'raw': šířky obrazu/s (kladné), 'n': bodů, 'span': s, 'spread': rozptyl} nebo None."""
-    pts = [p for p in path if EDGE < p[0] < 1 - EDGE]
+def raw_speed(path, xrange=None) -> dict | None:
+    """Vrátí {'raw': šířky obrazu/s (kladné), 'n': bodů, 'span': s, 'spread': rozptyl} nebo None.
+    xrange=(xmin, xmax): počítat jen z bodů v tomto vodorovném rozsahu (= rozsah zóny silnice),
+    aby se měřil vždy stejný úsek silnice (širokoúhlý objektiv stlačuje okraje obrazu)."""
+    lo, hi = (EDGE, 1 - EDGE) if not xrange else (max(EDGE, xrange[0]), min(1 - EDGE, xrange[1]))
+    pts = [p for p in path if lo <= p[0] <= hi]
     if len(pts) < MIN_POINTS:
         return None
     span = pts[-1][2] - pts[0][2]

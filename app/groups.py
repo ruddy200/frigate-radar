@@ -61,9 +61,13 @@ def cal_for(camera: str, s: dict) -> float:
     return parse_cal(s.get("cam_calibration", "")).get(camera or "", float(s["calibration"]))
 
 
-def radar_k_for(camera: str, s: dict):
-    """Kalibrace radaru: km/h na 1 šířku obrazu za sekundu. None = kamera ještě není zkalibrovaná."""
-    return parse_cal(s.get("radar_scale", "")).get(camera or "")
+def radar_k_for(camera: str, s: dict, direction: str = None):
+    """Kalibrace radaru: km/h na 1 šířku obrazu za sekundu. None = kamera ještě není zkalibrovaná.
+    Každý směr jede v jiném pruhu (jinak daleko od kamery) → přednost má 'kamera:SMĚR', pak 'kamera'."""
+    cal = parse_cal(s.get("radar_scale", ""))
+    if direction and f"{camera}:{direction}" in cal:
+        return cal[f"{camera}:{direction}"]
+    return cal.get(camera or "")
 
 
 def source_for(camera: str, s: dict) -> str:
@@ -129,7 +133,7 @@ def _member(row, s) -> dict:
     m = dict(row)
     m.pop("path", None)   # dráha je velká, v seznamech není potřeba
     cal = cal_for(m["camera"], s)
-    k = radar_k_for(m["camera"], s)
+    k = radar_k_for(m["camera"], s, m.get("direction"))
     m["cal"] = cal
     m["radar_k"] = k
     m["speed_frigate"] = m["speed_avg"] * cal if m["speed_avg"] is not None else None
@@ -322,18 +326,21 @@ def radar_report(gs: list, s: dict, ref: str) -> list:
         for m in g["members"]:
             if m["excluded"] or not m.get("radar_raw"):
                 continue
+            key = (m["camera"], m["direction"] or "")
             if m["speed_frigate"] is not None and lo <= m["speed_frigate"] <= hi:
-                same.setdefault(m["camera"], []).append(m["speed_frigate"] / m["radar_raw"])
+                same.setdefault(key, []).append(m["speed_frigate"] / m["radar_raw"])
             if ref_m and m["camera"] != ref:
-                cross.setdefault(m["camera"], []).append(ref_m["speed"] / m["radar_raw"])
-    cams = cameras(s) or sorted(set(same) | set(cross))
+                cross.setdefault(key, []).append(ref_m["speed"] / m["radar_raw"])
+    cams = cameras(s) or sorted({c for c, _ in set(same) | set(cross)})
     out = []
-    for cam in cams:
-        r = {"camera": cam, "current": radar_k_for(cam, s), "source": source_for(cam, {**s, "_src": None})}
-        if same.get(cam):
-            r["from_frigate"] = {"n": len(same[cam]), "k": round(median(same[cam]), 1)}
-        if cross.get(cam):
-            r["from_ref"] = {"n": len(cross[cam]), "k": round(median(cross[cam]), 1)}
+    for cam, d in [(c, d) for c in cams for d in ("L2R", "R2L")]:
+        key = (cam, d)
+        r = {"camera": cam, "direction": d, "key": f"{cam}:{d}",
+             "current": radar_k_for(cam, s, d), "source": source_for(cam, {**s, "_src": None})}
+        if same.get(key):
+            r["from_frigate"] = {"n": len(same[key]), "k": round(median(same[key]), 1)}
+        if cross.get(key):
+            r["from_ref"] = {"n": len(cross[key]), "k": round(median(cross[key]), 1)}
         if r.get("from_frigate") and r.get("from_ref"):
             a_, b_ = r["from_frigate"]["k"], r["from_ref"]["k"]
             r["mismatch"] = abs(a_ - b_) > 0.15 * b_    # Frigate na téhle kameře nesedí s referencí

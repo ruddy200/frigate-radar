@@ -134,7 +134,7 @@ class Ingestor:
 
         excluded, note = 0, None   # rozsah rychlostí se kontroluje až při čtení (podle zdroje rychlosti)
         path = speedcalc.parse_path(obj.get("path_data"))
-        rs = speedcalc.raw_speed(path)
+        rs = speedcalc.raw_speed(path, zone_ranges().get(obj.get("camera")))
 
         c = db.conn()
         cur_ = c.execute(
@@ -232,7 +232,7 @@ def backfill_paths(days: int = 14):
     """Doplní dráhu a rychlost radaru u starších měření (z Frigate API), aby šlo hned kalibrovat."""
     time.sleep(20)
     c = db.conn()
-    rows = c.execute("SELECT id, event_id FROM passes WHERE path IS NULL AND ts > ? ORDER BY ts DESC",
+    rows = c.execute("SELECT id, event_id, camera FROM passes WHERE path IS NULL AND ts > ? ORDER BY ts DESC",
                      (time.time() - days * 86400,)).fetchall()
     if not rows:
         return
@@ -246,7 +246,7 @@ def backfill_paths(days: int = 14):
                 c.execute("UPDATE passes SET path = '[]' WHERE id = ?", (r["id"],))   # už neexistuje, nezkoušet znovu
                 continue
             path = speedcalc.parse_path((resp.json().get("data") or {}).get("path_data"))
-            rs = speedcalc.raw_speed(path)
+            rs = speedcalc.raw_speed(path, zone_ranges().get(r["camera"]))
             c.execute("UPDATE passes SET path = ?, radar_raw = ?, radar_n = ? WHERE id = ?",
                       (speedcalc.to_json(path), rs["raw"] if rs else None, rs["n"] if rs else None, r["id"]))
             done += 1
@@ -258,3 +258,80 @@ def backfill_paths(days: int = 14):
     c.commit()
     groups.bump()
     log.info("Dráhy doplněny u %d měření", done)
+
+
+# ---------- rozsah zóny „silnice“ z Frigate (pro výpočet radaru) ----------
+_zones = {"t": 0.0, "ranges": {}}
+ZONE_SIG_PATH = os.path.join(db.DATA_DIR, "zone_ranges.json")
+
+
+def _coords(z) -> list:
+    raw = z.get("coordinates")
+    if isinstance(raw, list):
+        raw = ",".join(str(v) for v in raw)
+    return [float(v) for v in str(raw or "").replace(" ", "").split(",") if v]
+
+
+def zone_ranges(force: bool = False) -> dict:
+    """{kamera: (xmin, xmax)} zóny pro měření rychlosti, načtené z Frigate /api/config (10 min v paměti)."""
+    if not force and time.time() - _zones["t"] < 600:
+        return _zones["ranges"]
+    try:
+        cfg = httpx.get(f"{FRIGATE_URL}/api/config", timeout=10).json()
+        zname = db.get_settings()["zone"]
+        out = {}
+        for cam, cc in (cfg.get("cameras") or {}).items():
+            z = (cc.get("zones") or {}).get(zname)
+            if not z:
+                continue
+            vals = _coords(z)
+            xs = vals[0::2]
+            if not xs:
+                continue
+            if max(xs) > 1.5:   # souřadnice v pixelech
+                w = float((cc.get("detect") or {}).get("width") or 1)
+                xs = [x / w for x in xs]
+            out[cam] = (round(min(xs), 4), round(max(xs), 4))
+        _zones.update(t=time.time(), ranges=out)
+    except Exception as e:  # noqa: BLE001
+        log.debug("Frigate config nedostupný: %s", e)
+        _zones["t"] = time.time() - 540   # zkusit znovu za minutu
+    return _zones["ranges"]
+
+
+def recompute_radar(force: bool = False) -> int:
+    """Přepočítá rychlost radaru u všech měření s dráhou, pokud se změnila zóna ve Frigate."""
+    ranges = zone_ranges(force=True)
+    if not ranges:
+        return 0
+    sig = json.dumps(ranges, sort_keys=True)
+    try:
+        old = open(ZONE_SIG_PATH).read()
+    except OSError:
+        old = ""
+    if sig == old and not force:
+        return 0
+    c = db.conn()
+    rows = c.execute("SELECT id, camera, path FROM passes WHERE path IS NOT NULL AND path != '[]'").fetchall()
+    for r in rows:
+        rs = speedcalc.raw_speed(speedcalc.from_json(r["path"]), ranges.get(r["camera"]))
+        c.execute("UPDATE passes SET radar_raw = ?, radar_n = ? WHERE id = ?",
+                  (rs["raw"] if rs else None, rs["n"] if rs else None, r["id"]))
+    c.commit()
+    with open(ZONE_SIG_PATH, "w") as fh:
+        fh.write(sig)
+    groups.bump()
+    log.info("Rychlost radaru přepočítána u %d měření (zóny: %s)", len(rows), sig)
+    return len(rows)
+
+
+def zone_watch_loop():
+    """Po startu a pak každých 10 minut: doplnit dráhy a při změně zóny ve Frigate přepočítat radar."""
+    time.sleep(15)
+    backfill_paths()
+    while True:
+        try:
+            recompute_radar()
+        except Exception:  # noqa: BLE001
+            log.exception("recompute_radar")
+        time.sleep(600)
