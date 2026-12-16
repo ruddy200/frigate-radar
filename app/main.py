@@ -231,6 +231,21 @@ def dashboard(request: Request):
         prev = stats.summary(span(prev_start, prev_end), s)
         periods[key] = {"title": title, "a": cur, "cmp": compare(cur, prev), "prev_label": prev_label}
 
+    # rozpad podle směru (pro sekci „Podle směru“)
+    dir_split = {}
+    for key, start in (("today", day0), ("week", wk0), ("month", mo0)):
+        items = span(start, now)
+        dir_split[key] = {d: stats.summary([g for g in items if g["direction"] == d], s) for d in ("L2R", "R2L")}
+    by_dir = lambda items, d: [g for g in items if g["direction"] == d]  # noqa: E731
+    today_items = span(day0, now)
+    last30_items = [g for g in recent if g["ts_local"][:10] >= last30.isoformat()]
+    dir_charts = {
+        "hourly": {d: stats.grouped(by_dir(today_items, d), s, "hour") for d in ("L2R", "R2L")},
+        "daily": {d: stats.grouped(by_dir(last30_items, d), s, "day") for d in ("L2R", "R2L")},
+        "days": [lbl for lbl in [r["label"] for r in stats.grouped(last30_items, s, "day")]],
+        "day_keys": [r["key"] for r in stats.grouped(last30_items, s, "day")],
+    }
+
     all_groups = groups.load_slow_ok({}, s)
     total = stats.summary(all_groups, s)
     first_day = all_groups[0]["ts_local"][:10] if all_groups else None
@@ -240,6 +255,7 @@ def dashboard(request: Request):
     fastest = sorted([g for g in span(wk0, now) if g["speed"] is not None], key=lambda g: -g["speed"])[:5]
     return tpl.TemplateResponse("dashboard.html", ctx(
         request, s=s, periods=periods, total=total, first_day=first_day, daily=daily, hourly=hourly,
+        dir_split=dir_split, dir_charts=dir_charts,
         latest=latest, fastest=fastest, now_hour=now.hour, today=t))
 
 

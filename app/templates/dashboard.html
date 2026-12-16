@@ -1,5 +1,18 @@
 {% extends "base.html" %}
 {% from "_macros.html" import bands, delta, photo_card, speedlink with context %}
+{% macro dircol(a, label) %}
+  <div class="dircol">
+    <h3>{{ label }}</h3>
+    <div class="period-count">{{ a.count|thousands }} <small>aut</small></div>
+    {{ bands(a, s, legend=False) }}
+    <dl class="period-stats">
+      <div><dt>průměr</dt><dd>{{ a.avg|n }} km/h</dd></div>
+      <div><dt>85 % aut do</dt><dd>{{ a.p85|n }} km/h</dd></div>
+      <div><dt>nad limitem</dt><dd>{{ a.over_pct|n }} %</dd></div>
+      <div><dt>nejrychlejší</dt><dd>{{ speedlink(a.max, a.max_id) }}</dd></div>
+    </dl>
+  </div>
+{% endmacro %}
 {% block content %}
 {% set td = periods.today %}
 
@@ -29,6 +42,29 @@
     <p class="muted">Dnes zatím nikdo neprojel. Jakmile Frigate pošle první auto ze zóny „{{ s.zone }}“, objeví se tady.</p>
   {% endif %}
 </section>
+
+{% set dt = dir_split.today %}
+<details class="card dirsplit" id="dirsplit">
+  <summary>
+    <span class="ds-title">Podle směru</span>
+    <span class="ds-sum">{{ s.dir_l2r }} <b>{{ dt.L2R.count }}</b> · {{ s.dir_r2l }} <b>{{ dt.R2L.count }}</b> <span class="muted">dnes</span></span>
+  </summary>
+  <div class="seg ds-period" role="group" aria-label="Období">
+    <button type="button" class="on" data-p="today">Dnes</button>
+    <button type="button" data-p="week">Tento týden</button>
+    <button type="button" data-p="month">Tento měsíc</button>
+  </div>
+  {% for key in ['today', 'week', 'month'] %}
+  <div class="dircols" data-p="{{ key }}" {{ 'hidden' if key != 'today' }}>
+    {{ dircol(dir_split[key].L2R, s.dir_l2r) }}
+    {{ dircol(dir_split[key].R2L, s.dir_r2l) }}
+  </div>
+  {% endfor %}
+  <div class="grid g2" style="margin-top:12px">
+    <div><h3 class="kpi-title">Dnes po hodinách</h3><div class="chart"><canvas id="dirHourly"></canvas></div></div>
+    <div><h3 class="kpi-title">Posledních 30 dní</h3><div class="chart"><canvas id="dirDaily"></canvas></div></div>
+  </div>
+</details>
 
 <div class="grid g2">
   {% for key in ['week', 'month'] %}{% set pr = periods[key] %}
@@ -94,5 +130,39 @@ function combo(id, rows) {
 }
 combo('daily', daily);
 combo('hourly', hourly);
+
+// --- podle směru ---
+const DC = {{ dir_charts|tojson }}, DL = {{ {'L2R': s.dir_l2r, 'R2L': s.dir_r2l}|tojson }};
+const COL = { L2R: C.blue, R2L: C.green };
+function dirChart(id, series, labels, keyOf) {
+  const ds = [];
+  for (const d of ['L2R', 'R2L']) {
+    const byKey = Object.fromEntries(series[d].map(r => [r.key, r]));
+    const rows = keyOf.map(k => byKey[k] || { count: 0, avg: null });
+    ds.push({ type: 'bar', label: DL[d] + ' – aut', data: rows.map(r => r.count), backgroundColor: COL[d] + 'aa', yAxisID: 'y' });
+    ds.push({ type: 'line', label: DL[d] + ' – průměr', data: rows.map(r => r.avg), borderColor: COL[d], backgroundColor: COL[d], yAxisID: 'y1', tension: .3, spanGaps: true });
+  }
+  new Chart(document.getElementById(id), { data: { labels, datasets: ds },
+    options: { scales: { y: { beginAtZero: true, title: { display: true, text: 'aut' } },
+                         y1: { position: 'right', beginAtZero: true, grid: { display: false }, title: { display: true, text: 'km/h' } } } } });
+}
+let dirDrawn = false;
+function drawDir() {
+  if (dirDrawn) return; dirDrawn = true;
+  const hours = [...Array({{ now_hour + 1 }}).keys()].map(h => String(h).padStart(2, '0'));
+  dirChart('dirHourly', DC.hourly, hours.map(h => +h + ':00'), hours);
+  dirChart('dirDaily', DC.daily, DC.days, DC.day_keys);
+}
+const det = document.getElementById('dirsplit');
+try { if (localStorage.getItem('dirsplit') === '1') det.open = true; } catch (e) {}
+if (det.open) drawDir();
+det.addEventListener('toggle', () => {
+  try { localStorage.setItem('dirsplit', det.open ? '1' : '0'); } catch (e) {}
+  if (det.open) drawDir();
+});
+det.querySelectorAll('.ds-period button').forEach(b => b.addEventListener('click', () => {
+  det.querySelectorAll('.ds-period button').forEach(x => x.classList.toggle('on', x === b));
+  det.querySelectorAll('.dircols').forEach(el => el.hidden = el.dataset.p !== b.dataset.p);
+}));
 </script>
 {% endblock %}

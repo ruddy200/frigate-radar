@@ -221,3 +221,19 @@ button[disabled] { opacity: .5; cursor: not-allowed; }
 .danger-zone h2 { color: var(--bad); }
 .wipe-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 0; border-top: 1px solid var(--line); font-size: 14px; }
 .wipe-row .spacer { flex: 1; }
+
+/* podle směru */
+.dirsplit > summary { cursor: pointer; display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; list-style: none; }
+.dirsplit > summary::-webkit-details-marker { display: none; }
+.dirsplit > summary::before { content: "▸"; color: var(--muted); transition: transform .15s; display: inline-block; }
+.dirsplit[open] > summary::before { transform: rotate(90deg); }
+.dirsplit .ds-title { font-weight: 800; font-size: 17px; }
+.dirsplit .ds-sum { font-size: 15px; }
+.dirsplit .ds-period { margin: 14px 0 4px; }
+.seg button { background: transparent; color: var(--muted); border: 0; border-radius: 0; padding: 6px 12px; font-weight: 600; }
+.seg button.on { background: var(--accent); color: #fff; }
+.dircols { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 8px; }
+.dircols[hidden] { display: none; }
+.dircol { border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; }
+.dircol h3 { margin: 0 0 2px; font-size: 16px; }
+@media (max-width: 640px) { .dircols { grid-template-columns: 1fr; } }
