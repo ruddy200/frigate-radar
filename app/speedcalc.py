@@ -30,6 +30,20 @@ def parse_path(path_data) -> list:
 
 
 def raw_speed(path, xrange=None) -> dict | None:
+    """Rychlost z dráhy: nejdřív jen body v zóně; když jich je málo, i body kolem zóny (±10 % šířky),
+    a nakonec celá dráha. Frigate ukládá body dráhy jen občas, takže v krátké zóně jich bývá málo."""
+    if not xrange:
+        return _raw_speed(path, None)
+    for margin, mode in ((0.0, "zone"), (0.10, "near"), (None, "full")):
+        xr = None if margin is None else (xrange[0] - margin, xrange[1] + margin)
+        rs = _raw_speed(path, xr)
+        if rs:
+            rs["mode"] = mode
+            return rs
+    return None
+
+
+def _raw_speed(path, xrange=None) -> dict | None:
     """Vrátí {'raw': šířky obrazu/s (kladné), 'n': bodů, 'span': s, 'spread': rozptyl} nebo None.
     xrange=(xmin, xmax): počítat jen z bodů v tomto vodorovném rozsahu (= rozsah zóny silnice),
     aby se měřil vždy stejný úsek silnice (širokoúhlý objektiv stlačuje okraje obrazu)."""

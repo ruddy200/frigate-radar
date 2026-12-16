@@ -264,6 +264,7 @@ def backfill_paths(days: int = 14):
 
 # ---------- rozsah zóny „silnice“ z Frigate (pro výpočet radaru) ----------
 _zones = {"t": 0.0, "ranges": {}}
+RADAR_ALGO_VERSION = 2   # zvýšit při změně výpočtu → po startu se rychlost radaru přepočítá u všech měření
 ZONE_SIG_PATH = os.path.join(db.DATA_DIR, "zone_ranges.json")
 
 
@@ -306,7 +307,7 @@ def recompute_radar(force: bool = False) -> int:
     ranges = zone_ranges(force=True)
     if not ranges:
         return 0
-    sig = json.dumps(ranges, sort_keys=True)
+    sig = json.dumps({"v": RADAR_ALGO_VERSION, "zones": ranges}, sort_keys=True)
     try:
         old = open(ZONE_SIG_PATH).read()
     except OSError:
