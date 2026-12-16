@@ -50,7 +50,7 @@
 
   <fieldset id="kamery">
     <legend>Víc kamer – párování</legend>
-    {% call row('Kalibrace kamer', 'Vlastní koeficient pro každou kameru, např. cam2hq=1.0, cam1hq=0.95. Kamery, které tu nejsou, použijí koeficient výše.') %}<input name="cam_calibration" value="{{ s.cam_calibration }}" placeholder="cam2hq=1.0, cam1hq=1.0" style="width:100%">{% endcall %}
+    {% call row('Kalibrace kamer (Frigate)', 'Koeficient pro rychlost z Frigate. Pro kameru (cam1hq=0.95) nebo jen pro směr: cam1hq:L2R = doprava, cam1hq:R2L = doleva. Směr má přednost. Kamery, které tu nejsou, použijí koeficient výše.') %}<input name="cam_calibration" value="{{ s.cam_calibration }}" placeholder="cam2hq=1.0, cam1hq=1.0" style="width:100%">{% endcall %}
     {% call row('Okno párování (s)', 'Měření z různých kamer, stejný směr, rozdíl středů průjezdu do tolika sekund = stejné auto. 0 = nepárovat.') %}<input type="number" step="0.5" name="group_window" value="{{ s.group_window }}" min="0" max="60">{% endcall %}
     {% call row('Rychlost průjezdu', 'Prázdné = průměr ze všech kamer, které auto změřily. Jinak se použije tahle kamera (když auto zachytila).') %}<input name="prefer_camera" value="{{ s.prefer_camera }}" placeholder="průměr">{% endcall %}
     {% call row('Fotka průjezdu z kamery', 'Která fotka se ukazuje v přehledu a jde do exportu. Prázdné = první kamera.') %}<input name="photo_camera" value="{{ s.photo_camera }}" placeholder="např. cam2hq">{% endcall %}

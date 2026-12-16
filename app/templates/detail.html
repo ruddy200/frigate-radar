@@ -49,7 +49,7 @@
           <div class="{{ 'used' if m.src == 'radar' }}">
             <span class="muted">Radar{{ ' · použito' if m.src == 'radar' }}</span>
             <b>{% if m.speed_radar is not none %}{{ m.speed_radar|n }} km/h{% elif m.radar_raw %}nekalibrováno{% else %}–{% endif %}</b>
-            <small class="muted">{% if m.radar_raw %}{{ '%.3f'|format(m.radar_raw) }} š/s × {{ m.radar_k or '?' }}{% if m.radar_n %} · {{ m.radar_n }} bodů{% endif %}{% else %}bez dráhy{% endif %}</small>
+            <small class="muted">{% if m.radar_raw %}{{ '%.3f'|format(m.radar_raw) }} š/s × {{ m.radar_k or '?' }}{% if m.radar_n %} · {{ m.radar_n }} bodů{% endif %}{% elif m.has_path %}v zóně málo bodů dráhy – nejde spočítat{% else %}Frigate neposlal dráhu{% endif %}</small>
           </div>
         </div>
         {% if m.links %}
@@ -64,9 +64,9 @@
           <form method="post" action="/passes/{{ m.id }}/calibrate" class="toolbar" style="margin:8px 0 0">
             <label class="muted" style="font-size:13px">Skutečná rychlost (GPS) <input type="number" step="0.1" name="real" required style="width:80px"> km/h</label>
             {% if m.radar_raw %}<button type="submit" name="target" value="radar">Nastavit radar: {{ m.camera }}, {{ m.direction_label or 'oba směry' }}</button>{% endif %}
-            {% if m.speed_avg %}<button type="submit" class="secondary" name="target" value="frigate">Nastavit koeficient Frigate</button>{% endif %}
+            {% if m.speed_avg %}<button type="submit" class="secondary" name="target" value="frigate">Nastavit Frigate: {{ m.camera }}, {{ m.direction_label or 'oba směry' }}</button>{% endif %}
           </form>
-          <p class="muted" style="font-size:12px;margin:6px 0 0">Radar: koeficient = skutečná ÷ {{ '%.3f'|format(m.radar_raw) if m.radar_raw else '–' }}, uloží se pro {{ m.camera }} a tento směr (každý směr jede v jiném pruhu, jinak daleko od kamery). Platí zpětně. Kalibruj oba směry.</p>
+          <p class="muted" style="font-size:12px;margin:6px 0 0">Obě kalibrace se uloží jen pro {{ m.camera }} a směr {{ m.direction_label or '–' }} (každý směr jede v jiném pruhu). Platí zpětně. Kalibruj oba směry.{% if not m.radar_raw %} Radar u tohoto měření rychlost nemá, kalibruj ho na jiném průjezdu.{% endif %}</p>
         </details>
         <dl class="kpi" style="display:grid;grid-template-columns:1fr auto;gap:2px 12px;margin:10px 0 0;font-size:13px">
           <dt class="muted">Max. rychlost (Frigate)</dt><dd style="margin:0;text-align:right">{{ m.speed_max_cal|n }} km/h</dd>

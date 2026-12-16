@@ -107,7 +107,7 @@ def settings_for(request: Request) -> dict:
 def enrich(row, s) -> dict:
     """Jedno měření (řádek) – kalibrovaná rychlost podle kamery."""
     p = dict(row)
-    cal = groups.cal_for(p.get("camera"), s)
+    cal = groups.cal_for(p.get("camera"), s, p.get("direction"))
     p["speed"] = p["speed_avg"] * cal if p["speed_avg"] is not None else None
     p["speed_max_cal"] = p["speed_max"] * cal if p["speed_max"] is not None else None
     p["direction_label"] = {"L2R": s["dir_l2r"], "R2L": s["dir_r2l"]}.get(p["direction"], "")
@@ -815,7 +815,7 @@ async def pass_calibrate(request: Request, pid: int):
         if not row["speed_avg"]:
             raise HTTPException(400, "Frigate u tohoto měření rychlost neposlal")
         key, val = "cam_calibration", real / row["speed_avg"]
-        cal_key = row["camera"]
+        cal_key = f"{row['camera']}:{row['direction']}" if row["direction"] else row["camera"]
     cal = groups.parse_cal(s.get(key, ""))
     cal[cal_key] = round(val, 3)
     db.save_settings({key: ", ".join(f"{k}={v}" for k, v in cal.items())})

@@ -57,8 +57,12 @@ def parse_cal(text: str) -> dict:
     return out
 
 
-def cal_for(camera: str, s: dict) -> float:
-    return parse_cal(s.get("cam_calibration", "")).get(camera or "", float(s["calibration"]))
+def cal_for(camera: str, s: dict, direction: str = None) -> float:
+    """Koeficient pro rychlost z Frigate: 'kamera:SMĚR' > 'kamera' > globální."""
+    cal = parse_cal(s.get("cam_calibration", ""))
+    if direction and f"{camera}:{direction}" in cal:
+        return cal[f"{camera}:{direction}"]
+    return cal.get(camera or "", float(s["calibration"]))
 
 
 def radar_k_for(camera: str, s: dict, direction: str = None):
@@ -155,8 +159,9 @@ def invalidate(gid: int):
 # ---------- skládání skupin ----------
 def _member(row, s) -> dict:
     m = dict(row)
-    m.pop("path", None)   # dráha je velká, v seznamech není potřeba
-    cal = cal_for(m["camera"], s)
+    path = m.pop("path", None)   # dráha je velká, v seznamech není potřeba
+    m["has_path"] = bool(path and path != "[]")
+    cal = cal_for(m["camera"], s, m.get("direction"))
     k = radar_k_for(m["camera"], s, m.get("direction"))
     m["cal"] = cal
     m["radar_k"] = k
